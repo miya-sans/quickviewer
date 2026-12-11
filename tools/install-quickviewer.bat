@@ -9,6 +9,7 @@ rem - The previous version is kept in "C:\Program Files\QuickViewer.previous".
 rem - The settings (%APPDATA%\QuickViewer\quickviewer.ini) are not touched.
 rem It runs from the repository (tools) or from a copy in build\package; without a repository next to it,
 rem it installs the QuickViewer folder next to it.
+rem   /quiet  never waits for a key (for unattended runs; Windows still asks for administrator rights)
 
 set "DEST=%ProgramFiles%\QuickViewer"
 set "REPO="
@@ -18,6 +19,10 @@ if defined REPO for %%I in ("%REPO%") do set "REPO=%%~fI"
 set "SRC=%~dp0QuickViewer"
 if defined REPO set "SRC=%REPO%\build\package\QuickViewer"
 
+set "QUIET="
+set "PAUSE=pause"
+for %%A in (%*) do if /i "%%~A"=="/quiet" set "QUIET=/quiet"
+if defined QUIET set "PAUSE=rem"
 if /i "%~1"=="/install" goto install
 
 if not defined REPO goto check
@@ -26,35 +31,35 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO%\tools\build-windows.
 if errorlevel 1 (
     echo.
     echo The build failed, so QuickViewer was not installed.
-    pause
+    %PAUSE%
     exit /b 1
 )
 
 :check
 if not exist "%SRC%\QuickViewer.exe" (
     echo There is no QuickViewer to install in "%SRC%"
-    pause
+    %PAUSE%
     exit /b 1
 )
 fc /b "%SRC%\QuickViewer.exe" "%DEST%\QuickViewer.exe" >nul 2>&1
 if not errorlevel 1 (
     echo This build is already installed in "%DEST%".
-    pause
+    %PAUSE%
     exit /b 0
 )
 
 set "RESTART="
 tasklist /FI "IMAGENAME eq QuickViewer.exe" | find /I "QuickViewer.exe" >nul && set "RESTART=1"
 echo Installing into "%DEST%" (Windows asks for administrator rights)
-powershell -NoProfile -Command "try { $p = Start-Process -FilePath '%~f0' -ArgumentList '/install' -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { exit 1 }"
+powershell -NoProfile -Command "try { $p = Start-Process -FilePath '%~f0' -ArgumentList '/install %QUIET%' -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { exit 1 }"
 if errorlevel 1 (
     echo QuickViewer was not installed.
-    pause
+    %PAUSE%
     exit /b 1
 )
 echo QuickViewer is installed in "%DEST%".
 if defined RESTART start "" "%DEST%\QuickViewer.exe"
-pause
+%PAUSE%
 exit /b 0
 
 :install
@@ -69,7 +74,7 @@ for /l %%i in (1,1,15) do (
     timeout /t 1 /nobreak >nul
 )
 echo QuickViewer is still running. Close it, then run this file again.
-pause
+%PAUSE%
 exit /b 1
 
 :closed
@@ -82,7 +87,7 @@ echo Copying to "%DEST%"
 robocopy "%SRC%" "%DEST%" /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP
 if errorlevel 8 (
     echo Copying failed.
-    pause
+    %PAUSE%
     exit /b 1
 )
 exit /b 0
