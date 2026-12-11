@@ -76,6 +76,14 @@ public:
      * @brief scrollBy scrolls the view by (dx, dy) viewport pixels (the arrow keys); the images dragged freely move instead
      */
     void scrollBy(int dx, int dy);
+    /**
+     * @brief setLayoutBoxes shows the boxes of a MOSS-Image layout over an image (hidden for an invalid layout).
+     * The prompt and the caption editor each set their own boxes, and the ones set last are shown
+     * @param source 0 for the prompt, 1 for the caption editor
+     * @param imagePath the image of the layout: its path in the volume or its full path
+     * @param highlighted the item drawn brighter with its name, -1 for none
+     */
+    void setLayoutBoxes(int source, const QString& imagePath, const MossLayout& layout, int highlighted);
 
 signals:
     /**
@@ -99,6 +107,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
 //    void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void drawForeground(QPainter* painter, const QRectF& rect) override;
 
 public slots:
     void on_volumeChanged_triggered(QString path);
@@ -261,6 +270,16 @@ private:
     QPointF m_dragStartOffset;
     QPointF m_dragStartPos;
     QString m_freePanKey;
+
+    // The boxes of a MOSS-Image layout (setLayoutBoxes)
+    struct LayoutBoxes {
+        QString imagePath;
+        MossLayout layout;
+        int highlighted = -1;
+    };
+    LayoutBoxes m_layoutBoxes[2];
+    // the source shown, -1 for none
+    int m_layoutBoxesSource = -1;
 };
 
 

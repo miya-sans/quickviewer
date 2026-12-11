@@ -18,7 +18,14 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
 
 ## Changes in this fork (newest first)
 
-1. **Fast page turns while images arrive** (a folder of thousands of images that a generator or a copy keeps filling).
+1. **MOSS-Image layouts and captions** ([user guide](https://github.com/OpenMOSS/MOSS-Image/blob/main/USERGUIDE.md), [layout editor](https://github.com/moss-image-community/moss-image-layout-editor)). The user's examples are ComfyUI PNGs (CivitAI downloads) whose prompt is a compiled layout JSON (KSampler → PCLazyTextEncode, CLIPLoader type `moss_image`).
+   - `models/mosslayout.*` reads the JSON: a layout (`summary` with `caption`, `meta`, `canvas`, `palette`, and `items` with `label`, `caption`, `text`, `tags`, `palette`, `bbox`), compiled (`abs_centralized`, `yxyx`: pixels from the center of the canvas) or the editor's draft (`abs`, `xyxy`, with `width` and `height`); and the training caption of the guide (`caption` with `long`, `medium`, `short`, `watermark` boxes in 0–1000, `borders`). Natural language before or after the JSON is kept (`prefix`, `suffix`). `items[i]` is always `items/i` of the JSON, also for empty items.
+   - The canvas of a compiled layout is the image in its original size (`ImageContent::BaseSize`): the compiled JSON has no size, and the examples sample the upscaled latent at the final size. Boxes beyond the canvas (the examples have some) are cut at the image.
+   - **Prompt overlay**: `PromptReader::read` fills `PromptInfo::Layout`. The header says "ComfyUI · MOSS layout", the Prompt section shows the meta tags (dim) and the summary caption, and a Layout section lists the items (`1 character  caption`, the written text of text items in quotes). The Prompt copy button copies the whole JSON; the Layout copy button copies a draft for the layout editor's Import (canvas rounded to multiples of 16, boxes kept at their distance from the center and put in the canvas).
+   - **Boxes on the image**: while the mouse is over the Layout section, all boxes are drawn on the image, and the item under the mouse is brighter, filled and named (only that one is named, like the editor). `ImageView::drawForeground` draws them in viewport pixels (a dark line under a light one) through the page's `GrItem`, so zoom, panning, free panning and rotation are followed. `ImageView::setLayoutBoxes(source, path, layout, item)`: source 0 is the prompt, 1 the caption editor, and the one set last is shown. The path is `ImageContent::Path` or a full path ending with it.
+   - **Caption editor**: a caption file that is only a MOSS JSON (one candidate, no name) is edited in a box per text: Summary, Meta and Palette (comma separated), each item's caption and written text, or Long/Medium/Short. The titles are fixed, and boxes can't be added, moved or removed (add items in the layout editor). The braces button in the header switches to the raw JSON (and the four-squares button back); the choice is saved (`CaptionOverlay/MossFields`, default on). Hovering an item's box or editing it highlights its box on the image; the mouse over the editor shows all boxes.
+   - **Saving keeps the file**: `MossLayout::valueSpans` finds where each value is in the text, and only the changed values are replaced (QJsonDocument would sort the keys and drop the spacing). Line breaks become `\n`, the style of the file is kept (only ASCII with `\uXXXX` like Python's default, `", "` or `","` between list items), and an unchanged text is never rewritten (`MossField::shown` is what the edit gave back, e.g. no-break spaces become spaces).
+2. **Fast page turns while images arrive** (a folder of thousands of images that a generator or a copy keeps filling).
    - Before, every change in the folder reloaded the whole volume on the GUI thread: list and sort the folder, build a new `VolumeManager`, decode the current image, and throw away the images read ahead, which were then decoded again. With 4000 images on Linux one reload blocked the GUI for 40–80 ms. Each notification also restarted the 500 ms timer, so during a fast copy no new image appeared until the copy stopped.
    - Now `PageManager::onWatchTimer_timeout` lists the folder on its own thread (`m_scanPool`, one thread, `scanFolder`), with the size and time of each image, and compares the list there with the volume's list: added, removed and changed files (`FolderScan`). The GUI thread only applies the difference (`applyFolderChanges` → `VolumeManager::updateFileList`). New names are inserted into the sorted list by binary search, removed names are taken out, and the image cache, the current page and the images on the screen stay. The screen is reloaded only when its image was removed or changed, or in dual view when its partner changed. Otherwise only the page number changes and the new neighbors are read ahead.
    - The image cache (`VolumeManager::m_imageCache`) is keyed by file name instead of page index, so an inserted file doesn't invalidate it. Page rotations (`ImageView::m_pageRotations`) are keyed by file name too.
@@ -37,18 +44,18 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
      | fast turns, a file every 0.7 s | 3.5 / 15.5 / 64 ms | 4.1 / 5.1 / 11 ms | 40–81 ms → 0.5 ms (max 2) | 516 → 260 ms |
 
      The listing itself takes about 25 ms on its thread. Images decoded during the fast run: 573 before, 243 after.
-2. **Free panning** (drag the image with the left button, like PureRef).
+3. **Free panning** (drag the image with the left button, like PureRef).
    - A left drag (past `QApplication::startDragDistance()`) moves the images anywhere, also beyond the edges of the view, fitted or zoomed. 48 px (`FREE_PAN_MARGIN`) stay in the view so they cannot be lost. The cursor is a closed hand while dragging.
    - While the images are free, the mouse no longer pans them (`scrollOnZoomMode` is skipped) and zooming keeps them where they are: the wheel keeps the point under the cursor, the keys keep the point at the center of the view.
    - Double-clicking (the zoom is kept), another image (or the other half of a wide image), F, M and Fit to width put them back (`leaveFreePan`): the next layout places them like before the drag. The left and right edges (`HOVER_BORDER`) still turn pages on a click and never start a drag. A press with the loupe tool also leaves free panning.
    - State: `m_freeOffset` is the center of the images minus the center of the viewport, in viewport pixels. `applyFreePan()` turns the scroll bars off, makes the scene rect the images plus one view on each side, and sets the scroll values, which are absolute view coordinates (so they survive scene rect changes). It runs on every drag move and from `setSceneRectMode` on every layout.
    - The press is not accepted, so `MainWindow::eventFilter` still gets it for the mouse actions. QGraphicsView's `ScrollHandDrag` is no longer used: with "Scroll with cursor when zooming" off, the left drag is this free drag too, and the arrow keys that scroll in that mode go through `ImageView::scrollBy`.
-3. **Fullscreen text** (View › Show texts on Fullscreen, on by default): in F11 fullscreen the path and page number, `C:\folder\image.png (64/89)` (`PageManager::pageSignage`), are shown at the top right; in dual view each page has its own at its outer top corner. Light grey `#dddddd` on half-transparent black, chosen by the user for the black bars beside vertical images (the original was green).
+4. **Fullscreen text** (View › Show texts on Fullscreen, on by default): in F11 fullscreen the path and page number, `C:\folder\image.png (64/89)` (`PageManager::pageSignage`), are shown at the top right; in dual view each page has its own at its outer top corner. Light grey `#dddddd` on half-transparent black, chosen by the user for the black bars beside vertical images (the original was green).
    - The original feature was intact, but 2fb25c1 had put its default back to off. Settings revision 7 turns it on again.
    - The original drew it as scene items (`PageContent::GText`). In this fork that moved with zoom and panning, and at 150% scaling the view's `1/devicePixelRatio` transform put it far from the corner and the image covered its background. It is now two `QLabel`s over the viewport (`ImageView::updateSignages`), children of the view, not of the viewport, because `QGraphicsView` scrolls the viewport's children with it. They are created right after the viewport, so the toast and the overlays, made later by `MainWindow`, are above them.
-4. **Smaller Windows package** (the user installs it into Program Files). The original portable zip was about 40 MB; the package had grown to 101 MB unpacked (53 MB zip). windeployqt now skips what the app never loads: the VC++ runtime installer `vc_redist.x64.exe` (the runtime DLLs are copied next to the exe instead, as the original installer did), `opengl32sw.dll`, `d3dcompiler_47.dll`, `dxcompiler.dll` and `dxil.dll` (the build defines `QV_WITHOUT_OPENGL`, and Windows 10/11 have the D3D compiler anyway), the `generic`, `networkinformation` and `tls` plugins with `Qt6Network.dll` (`QuickViewer.exe` does not import it), the SQL drivers other than SQLite, and Qt's own `qt_*.qm` translations (a missing one is skipped; the app's own translations are kept).
+5. **Smaller Windows package** (the user installs it into Program Files). The original portable zip was about 40 MB; the package had grown to 101 MB unpacked (53 MB zip). windeployqt now skips what the app never loads: the VC++ runtime installer `vc_redist.x64.exe` (the runtime DLLs are copied next to the exe instead, as the original installer did), `opengl32sw.dll`, `d3dcompiler_47.dll`, `dxcompiler.dll` and `dxil.dll` (the build defines `QV_WITHOUT_OPENGL`, and Windows 10/11 have the D3D compiler anyway), the `generic`, `networkinformation` and `tls` plugins with `Qt6Network.dll` (`QuickViewer.exe` does not import it), the SQL drivers other than SQLite, and Qt's own `qt_*.qm` translations (a missing one is skipped; the app's own translations are kept).
    - The Package step fails if any DLL that a packaged binary imports is neither in the package nor in `System32` (`dumpbin /dependents`), and prints the file sizes.
-5. **Caption editor** (O, View › Show Caption Editor) for training captions: the `.txt` file with the same name as the image, in the same folder (`image.png` → `image.txt`, as sd-scripts reads it). It has the look and the move/resize/remember behavior of the prompt overlay, at the bottom left by default (the prompt overlay is at the bottom right).
+6. **Caption editor** (O, View › Show Caption Editor) for training captions: the `.txt` file with the same name as the image, in the same folder (`image.png` → `image.txt`, as sd-scripts reads it). It has the look and the move/resize/remember behavior of the prompt overlay, at the bottom left by default (the prompt overlay is at the bottom right).
    - `models/captionfile.*` reads and writes the file. Lines starting with `---===---` (`multiline_caption_separator` of sd-scripts' `enable_multiline_caption`) split it into caption candidates, and the text after `#` on a separator line is the candidate's name. A file starting with a separator names the first candidate (sd-scripts drops the empty one before it). Blank lines around candidates are trimmed like sd-scripts does; CRLF, a final newline and a UTF-8 BOM are kept.
    - `widgets/captionoverlay.*`: a box per candidate. The title rows (an editable name, and move up, move down, copy and remove under the mouse) appear only with several candidates or a named first one. The header has the file name (• when modified), add candidate, save and close.
    - Like the prompt overlay, it is shown only for images that have a caption file (the user asked for this; a new caption file can't be created in the app).
@@ -56,18 +63,18 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
    - Keys: the edits accept every ShortcutOverride except F1–F35, so typed keys never turn pages. Esc gives the focus back to the image, Ctrl+S saves, Tab/Shift+Tab go through the boxes, Enter in a name goes to its text.
    - Saving: Ctrl+S or the save button, and automatically (with a toast) when the image changes, the editor is hidden or the window closes. A deleted image's caption is not written again. Only images in folders, not archives; in dual view the first image.
    - It is off until O is pressed. Position is an alignment (left/center/right, top/bottom) and an offset (`[CaptionOverlay]` in the ini); double-clicking the header puts it back at the bottom left, and dropping it within 24 px of the center snaps it to the center.
-6. **Prompt overlay** (P, View › Show Prompt), like [SD Prompt Reader](https://github.com/receyuki/stable-diffusion-prompt-reader). The user chose style A of the mockups (a panel with everything visible).
+7. **Prompt overlay** (P, View › Show Prompt), like [SD Prompt Reader](https://github.com/receyuki/stable-diffusion-prompt-reader). The user chose style A of the mockups (a panel with everything visible).
    - `models/promptreader.*` reads A1111/Forge/Forge Neo, ComfyUI, NovelAI (text chunks and the gzip data in the alpha channel), InvokeAI, Easy Diffusion, Fooocus, StableSwarmUI and Draw Things from PNG (tEXt/zTXt/iTXt/eXIf), JPEG and WebP (EXIF UserComment). It has its own small inflate because `qUncompress()` can't read gzip.
    - It runs in `futureLoadImageFromFileVolumeImpl` (worker threads) on the bytes already loaded, and fills `ImageContent::Prompt`. Its regular expressions are `thread_local`.
    - ComfyUI is read by following the graph back from the sampler nearest to SaveImage. It handles KSampler and SamplerCustomAdvanced (noise, guider, sampler, sigmas), SDXL Clip G/L, Flux guidance, ConditioningZeroOut, and the shift of ModelSampling* nodes.
    - `widgets/promptoverlay.*`: header (tool, close; the user asked to remove its copy-all button, the sections keep theirs), Prompt, Negative prompt, a grid (Model, Sampler, Schedule type, Steps, CFG, Shift, Seed, Size; a click copies a value) and "All settings". Weights and LoRA tags are tinted blue (the user asked to keep that one color), brackets are dimmed, and escaped `\(` `\)` are plain text.
    - It is shown only for images with readable data. Dragging the header moves it, the edges resize it, and double-clicking the header resets it to the bottom right in the size of the text. Size, nearest corner and offset are saved immediately (`[PromptOverlay]` in the ini).
    - It accepts all mouse and wheel events so that nothing reaches the image view under it (the wheel zooms there), and its widgets never take the keyboard focus.
-7. **Layout (as of a7610f0, which the user chose to keep).**
+8. **Layout (as of a7610f0, which the user chose to keep).**
    - The standard Windows title bar, the menu bar and the toolbar are at the top. The bottom has two lines: the page frame (`(64/89)` and the slider) and the status bar with the image information.
    - Two layouts were tried and reverted at the user's request: the information and slider in the top bars (73a734f), and the menu bar merged with the title bar through `WM_NCCALCSIZE`/`WM_NCHITTEST` (e459089, b0c052e). Their notes are in the git history if that idea comes back.
-8. **Colors.** The Flat theme uses neutral greys: the slider fill, selections, tabs and tags (no blue accent).
-9. **Zoom.**
+9. **Colors.** The Flat theme uses neutral greys: the slider fill, selections, tabs and tags (no blue accent).
+10. **Zoom.**
    - **Keys** (`ImageView::zoomBy`): zoom in and zoom out multiply the displayed scale by 1.25, starting from the fitted scale. A step that passes 100%, or ends within 10% of it, stops at 100%. Limits are 2% to 1600%.
    - **Mouse wheel** (`ImageView::zoomByWheel`): the plain wheel, Ctrl+wheel and right button+wheel zoom finely, 5% per notch (`WHEEL_ZOOM_STEP`; the user's wheel is very sensitive). Smooth wheels and touchpads zoom by their fraction of a notch, and only passing 100% stops at 100%.
      - Pages are turned with the keys and the mouse back/forward buttons. Settings revision 5 migrates the former default wheel bindings.
@@ -77,32 +84,32 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
      - **With that option off,** the point under the cursor stays in place (`zoomBy` with an anchor).
    - **Status text:** the zoom in the status text updates on every zoom step (`zoomingChanged` also fires when the drawn scale changes).
    - **Remembered:** the manual zoom is `QVApplication::ZoomScale()` (`View/ZoomScale`), relative to the *original* image. It is kept when turning pages, opening files and restarting. Large images may be loaded shrunk; `PageContent::sourceRatio()` is loaded size ÷ original size.
-10. **Fitting.**
+11. **Fitting.**
    - Fitting is remembered (`View/Fitting`): opening a file or starting the app keeps the last fitting and zoom. It is not forced on.
    - **F zooms to fit** (`actionFitToWindow`), every time. Fit to window and Fit to width are an exclusive `QActionGroup`, so triggering the checked one fits again instead of unchecking it (before, every second press did nothing).
    - **M, F12 and Num+* toggle fitting** (`actionFitting`). Settings revision 6 moved F from the toggle back to Fit to window.
    - Fit also enlarges small images (`DontEnlargeSmallImagesOnFitting=false`).
-11. **Window.** Size, position and maximized state are restored like a web browser, but never fullscreen. A first start opens at 3/4 × 4/5 of the screen, centered.
-12. **Keys.** Esc closes the window (or leaves fullscreen).
-13. **Application icon.** A lighter greyscale version of the original icon (`QuickViewer/icons/appicon.ico`).
-14. **Delete.**
+12. **Window.** Size, position and maximized state are restored like a web browser, but never fullscreen. A first start opens at 3/4 × 4/5 of the screen, centered.
+13. **Keys.** Esc closes the window (or leaves fullscreen).
+14. **Application icon.** A lighter greyscale version of the original icon (`QuickViewer/icons/appicon.ico`).
+15. **Delete.**
    - Del and Q delete without asking.
    - A toast notification shows the deleted path (`widgets/toastnotification.*`).
-15. **Copy to Folder.**
+16. **Copy to Folder.**
    - E copies the image to a folder and Shift+E chooses that folder. With no folder set, the dialog asks first.
    - The dialog (`widgets/copyfolderdialog.*`) is an editable dropdown: paste a path, pick a recent copy folder or a folder from the viewing history, or use Browse.
    - The folder is saved immediately, and the toast has an "Open folder" button.
-16. **Flat theme.**
+17. **Flat theme.**
    - `themes/Flat.qss` is the default theme. Any theme other than "Default" forces the Fusion style; native Windows styles ignore the compact padding.
    - The icons are monochrome SVGs in `icons/flat/` and `themes/flat/`, colored at runtime by `QVApplication::flatIcon()` from the `icon-color:` comment in the qss.
-17. **Startup.** The folder panel is off at startup. A saved "Stay on top" is applied at startup.
-18. **Stability and performance.**
+18. **Startup.** The folder panel is off at startup. A saved "Stay on top" is applied at startup.
+19. **Stability and performance.**
     - Deleting the last image no longer crashes (`PageManager::reloadVolume`, null guards).
     - The folder is watched with `QFileSystemWatcher`, so added and removed images appear live (see "Fast page turns while images arrive").
     - Prefetch is limited by memory (about 800MB on 64-bit).
     - Large images are decoded at a reduced size, and a failed decode is retried once.
     - The allocation limit is 4096MB on 64-bit.
-19. **Windows build fixes.**
+20. **Windows build fixes.**
     - `CONFIG += no_batch` in `QuickViewer.pro`. Without it NMake batch rules compiled the wrong `main.cpp`, and `QuickViewer.exe` opened the file-association dialog.
     - The `SHFileOperation` buffer fix is in `mainwindowforwindows.cpp`.
 
@@ -127,7 +134,7 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
     | ShowCaption | O |
 
   - **Mouse** (`addDefaultKey` in `registDefaultMouseMap`): the wheel zooms, back/forward buttons turn pages, the middle button toggles fullscreen.
-  - **Other defaults**: black background with no checkered pattern, no delete confirmation, theme "Flat", no folder panel at startup (`ShowOptionViewOnStartup`), the prompt overlay on (`PromptOverlay/Visible`), the caption editor off (`CaptionOverlay/Visible`), and the fullscreen text on (`View/ShowFullscreenSignage`).
+  - **Other defaults**: black background with no checkered pattern, no delete confirmation, theme "Flat", no folder panel at startup (`ShowOptionViewOnStartup`), the prompt overlay on (`PromptOverlay/Visible`), the caption editor off (`CaptionOverlay/Visible`) with MOSS-Image JSON captions edited in their texts (`CaptionOverlay/MossFields`), and the fullscreen text on (`View/ShowFullscreenSignage`).
   - New actions with a default key need no migration: keys missing from `[KeyConfig]` use the default.
 - **Migration.** `QVApplication::migrateSettings()` upgrades existing ini files using `Others/SettingsRevision` (`QV_SETTINGS_REVISION`, currently 7).
   - When you change a default, add a new `revision < N` block and bump the revision.
@@ -198,6 +205,13 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
    - **Window rects:** a small MinGW program using `EnumWindows`, `GetWindowRect`, `GetClientRect` and `IsZoomed`, started the same way, prints the real window and client rects. `WINEDEBUG=+win` traces `SetWindowPos` calls.
    - **Wine quirk:** Qt calls `SetWindowPlacement` on every maximize. Wine then moves the maximized window from (-4,-4) to (0,0), so under Wine the maximized contents are 4 px too far right and down. This is Wine behavior: Notepad, which makes no such call, maximizes to (-4,-4) in the same desktop, and every Qt 6.8 app on real Windows goes through the same call.
    - **Qt logging:** the release build prints no Qt log output under Wine.
+
+## Building and testing on Windows (local session)
+
+- The user's PC has VS 2022 Build Tools (`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat`) but no Qt. `python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -m qtimageformats -O <scratch>\Qt` and jom (download.qt.io) into the session's scratchpad work. Run `git submodule update --init --recursive` first.
+- Build like CI in `F:\quickviewer\build` (ignored by git): `qmake -recursive ..\QVproject.pro CONFIG+=release` and `jom` from a cmd batch file that calls vcvars64 (about 5 minutes). Afterwards `jom` in `build\QuickViewer` rebuilds only the app.
+- Run a copy: `QuickViewer.exe`, `QSVGNative0.dll`, `7z.dll`, the translations and database folders, then `windeployqt --release`. A copy in a writable folder keeps its own `quickviewer.ini` next to the exe, so it doesn't touch the user's installed QuickViewer (which may be running). Edit that ini to turn on overlays (e.g. `[CaptionOverlay] Visible=true`).
+- Computer use in the background can take screenshots of the Qt window but can't click, type or hover in it (Qt widgets only take real input). To test hover or edits without taking the screen, add a temporary hook read from an environment variable (a `QTimer::singleShot` after the window is shown), and remove it before committing.
 
 ## Ideas not done yet
 

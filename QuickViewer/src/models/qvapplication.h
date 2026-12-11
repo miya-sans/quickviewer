@@ -295,6 +295,11 @@ public:
      */
     QPoint CaptionOverlayOffset() { return m_captionOverlayOffset; }
     void setCaptionOverlayGeometry(QSize size, int alignment, QPoint offset);
+    /**
+     * @brief CaptionOverlayMossFields a caption in the JSON of MOSS-Image is edited in its fields (else as JSON)
+     */
+    bool CaptionOverlayMossFields() { return m_captionOverlayMossFields; }
+    void setCaptionOverlayMossFields(bool fields);
 
     // History
     int MaxHistoryCount() { return m_maxHistoryCount; }
@@ -548,6 +553,7 @@ private:
     QSize m_captionOverlaySize;
     int m_captionOverlayAlignment;
     QPoint m_captionOverlayOffset;
+    bool m_captionOverlayMossFields;
 
     QSettings* m_settings;
     BookProgressManager* m_bookshelfManager;

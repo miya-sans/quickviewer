@@ -128,6 +128,10 @@ MainWindow::MainWindow(QWidget *parent)
         m_toast->showMessage(message, QString(), QString(), false);
     });
     connect(m_promptOverlay, &PromptOverlay::hideRequested, ui->actionShowPrompt, &QAction::trigger);
+    // the boxes of a MOSS-Image layout are drawn on the image
+    connect(m_promptOverlay, &PromptOverlay::layoutBoxesChanged, this, [this](const QString& path, const MossLayout& layout, int item) {
+        ui->graphicsView->setLayoutBoxes(0, path, layout, item);
+    });
     ui->actionShowPrompt->setChecked(qApp->ShowPromptOverlay());
     connect(ui->actionShowPrompt, &QAction::triggered, this, &MainWindow::onActionShowPrompt_triggered);
 
@@ -137,6 +141,9 @@ MainWindow::MainWindow(QWidget *parent)
         m_toast->showMessage(message, QString(), QString(), false);
     });
     connect(m_captionOverlay, &CaptionOverlay::hideRequested, ui->actionShowCaption, &QAction::trigger);
+    connect(m_captionOverlay, &CaptionOverlay::layoutBoxesChanged, this, [this](const QString& path, const MossLayout& layout, int item) {
+        ui->graphicsView->setLayoutBoxes(1, path, layout, item);
+    });
     ui->actionShowCaption->setChecked(qApp->ShowCaptionOverlay());
     connect(ui->actionShowCaption, &QAction::triggered, this, &MainWindow::onActionShowCaption_triggered);
     connect(ui->actionCopyToFolder, SIGNAL(triggered()), this, SLOT(onActionCopyToFolder_triggered()));
@@ -1099,13 +1106,17 @@ void MainWindow::onPageManager_pageChanged()
 
     // the prompt of the first image that has one (in dual view)
     PromptInfo prompt;
+    QString promptPath;
+    QSize promptImageSize;
     for(const ImageContent& ic : m_pageManager.currentPageContent()) {
         if(ic.Prompt.isValid()) {
             prompt = ic.Prompt;
+            promptPath = ic.Path;
+            promptImageSize = ic.BaseSize;
             break;
         }
     }
-    m_promptOverlay->setPrompt(prompt);
+    m_promptOverlay->setPrompt(prompt, promptPath, promptImageSize);
 
     // the caption of the first image (in dual view), only for images in folders
     m_captionOverlay->setImage(m_pageManager.isFolder() && m_pageManager.currentPageCount() > 0

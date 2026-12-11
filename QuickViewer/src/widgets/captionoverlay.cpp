@@ -1,4 +1,5 @@
 #include <QtWidgets>
+#include <algorithm>
 
 #include "captionoverlay.h"
 #include "qvapplication.h"
@@ -167,6 +168,11 @@ CaptionOverlay::CaptionOverlay(QAbstractScrollArea *view)
     : QFrame(view)
     , m_view(view)
     , m_enabled(qApp->ShowCaptionOverlay())
+    , m_addButton(nullptr)
+    , m_mossButton(nullptr)
+    , m_mossDetected(false)
+    , m_hoveredBox(nullptr)
+    , m_boxesItem(-2)
     , m_customSize(qApp->CaptionOverlaySize())
     , m_alignment(Qt::Alignment(qApp->CaptionOverlayAlignment()))
     , m_offset(qApp->CaptionOverlayOffset())
@@ -188,13 +194,19 @@ CaptionOverlay::CaptionOverlay(QAbstractScrollArea *view)
     m_fileLabel->setObjectName("captionLabel");
     m_fileLabel->setFont(smallFont(font()));
     m_saveButton = createButton("save", tr("Save the caption (Ctrl+S)"), [this] { save(); });
+    m_addButton = createButton("plus", tr("Add a caption candidate (a \"%1\" line)").arg(CaptionFile::Separator),
+                               [this] { addCandidate(); });
+    // a caption in the JSON of MOSS-Image is edited in its texts or as JSON
+    m_mossButton = createButton("braces", QString(), [this] { toggleMossFields(); });
+    m_icons.insert("rects", qApp->flatIcon("rects", ICON_COLOR));
+    m_mossButton->hide();
     QHBoxLayout* headerLayout = new QHBoxLayout(m_header);
     headerLayout->setContentsMargins(SECTION_MARGIN, 0, 0, 0);
     headerLayout->setSpacing(2);
     headerLayout->addWidget(m_fileLabel);
     headerLayout->addStretch(1);
-    headerLayout->addWidget(createButton("plus", tr("Add a caption candidate (a \"%1\" line)").arg(CaptionFile::Separator),
-                                         [this] { addCandidate(); }));
+    headerLayout->addWidget(m_mossButton);
+    headerLayout->addWidget(m_addButton);
     headerLayout->addWidget(m_saveButton);
     headerLayout->addWidget(createButton("close", tr("Hide the caption editor"), [this] { emit hideRequested(); }));
 
@@ -276,6 +288,11 @@ bool CaptionOverlay::eventFilter(QObject *obj, QEvent *event)
     // the buttons of a box are shown under the mouse
     if((event->type() == QEvent::Enter || event->type() == QEvent::Leave) && indexOf(widget) >= 0) {
         updateButtons(widget, event->type() == QEvent::Enter);
+        if(event->type() == QEvent::Enter)
+            m_hoveredBox = widget;
+        else if(m_hoveredBox == widget)
+            m_hoveredBox = nullptr;
+        updateLayoutBoxes();
         return false;
     }
     const bool isText = qobject_cast<QTextEdit*>(obj) != nullptr;
@@ -321,9 +338,11 @@ bool CaptionOverlay::eventFilter(QObject *obj, QEvent *event)
     }
     case QEvent::FocusIn:
     case QEvent::FocusOut:
-        // the box being edited is lighter
-        if(isText && index >= 0)
+        // the box being edited is lighter, and its item is highlighted on the image
+        if(isText && index >= 0) {
             setStyleProperty(box, "focused", event->type() == QEvent::FocusIn);
+            updateLayoutBoxes();
+        }
         break;
     default:
         break;
@@ -412,6 +431,7 @@ void CaptionOverlay::enterEvent(QEnterEvent *event)
 {
     setHovered(true);
     QFrame::enterEvent(event);
+    updateLayoutBoxes();
 }
 
 void CaptionOverlay::leaveEvent(QEvent *event)
@@ -420,6 +440,8 @@ void CaptionOverlay::leaveEvent(QEvent *event)
     if(m_dragMode == NoDrag)
         setCursor(Qt::ArrowCursor);
     QFrame::leaveEvent(event);
+    m_hoveredBox = nullptr;
+    updateLayoutBoxes();
 }
 
 QToolButton *CaptionOverlay::createButton(const QString &icon, const QString &toolTip, std::function<void()> clicked)
@@ -451,7 +473,6 @@ CaptionOverlay::Candidate CaptionOverlay::createCandidate()
     c.titleRow->setFixedHeight(ROW_HEIGHT);
     c.name = new CaptionNameEdit(c.titleRow);
     c.name->setFont(smallFont(font()));
-    c.name->setToolTip(tr("The name of this caption, saved as a comment on its \"%1\" line").arg(CaptionFile::Separator));
     c.up = createButton("chevron-up", tr("Move up"), [this, box] { moveCandidate(box, -1); });
     c.down = createButton("chevron-down", tr("Move down"), [this, box] { moveCandidate(box, 1); });
     c.copy = createButton("copy", tr("Copy this caption"), [this, box] {
@@ -561,6 +582,8 @@ void CaptionOverlay::moveCandidate(QWidget *box, int delta)
 
 QList<CaptionCandidate> CaptionOverlay::editedCandidates() const
 {
+    if(isMossFields())
+        return {CaptionCandidate{QString(), mossText()}};
     QList<CaptionCandidate> candidates;
     for(const Candidate& c : m_candidates)
         candidates << CaptionCandidate{c.name->text().simplified(), c.text->toPlainText()};
@@ -572,18 +595,26 @@ void CaptionOverlay::load()
     const bool focused = hasEditFocus();
     m_file.load(m_imagePath);
     const QList<CaptionCandidate>& candidates = m_file.candidates();
-    while(m_candidates.size() > candidates.size())
-        releaseCandidate(m_candidates.size() - 1);
-    while(m_candidates.size() < candidates.size())
-        appendCandidate();
-    for(int i = 0; i < candidates.size(); i++) {
-        const Candidate& c = m_candidates[i];
-        QSignalBlocker textBlocker(c.text);
-        QSignalBlocker nameBlocker(c.name);
-        c.name->setText(candidates[i].name);
-        // also clears the undo history of the previous image
-        c.text->setPlainText(candidates[i].text);
-        c.text->moveCursor(QTextCursor::Start);
+    // a caption in the JSON of MOSS-Image is edited in its texts (the check is quick for other captions)
+    m_mossFields.clear();
+    MossLayout layout;
+    QHash<QString, JsonSpan> spans;
+    m_mossDetected = candidates.size() == 1 && candidates.first().name.isEmpty()
+                     && !mossFields(candidates.first().text, layout, spans).isEmpty();
+    if(!(m_mossDetected && qApp->CaptionOverlayMossFields() && loadMossFields(candidates.first().text))) {
+        while(m_candidates.size() > candidates.size())
+            releaseCandidate(m_candidates.size() - 1);
+        while(m_candidates.size() < candidates.size())
+            appendCandidate();
+        for(int i = 0; i < candidates.size(); i++) {
+            const Candidate& c = m_candidates[i];
+            QSignalBlocker textBlocker(c.text);
+            QSignalBlocker nameBlocker(c.name);
+            c.name->setText(candidates[i].name);
+            // also clears the undo history of the previous image
+            c.text->setPlainText(candidates[i].text);
+            c.text->moveCursor(QTextCursor::Start);
+        }
     }
     // the callers lay it out with updateVisibility()
     updateState();
@@ -597,9 +628,16 @@ void CaptionOverlay::save()
     if(m_imagePath.isEmpty() || m_file.imagePath() != m_imagePath)
         return;
     const QString name = QFileInfo(m_file.path()).fileName();
-    if(m_file.save(editedCandidates()))
+    if(m_file.save(editedCandidates())) {
+        if(isMossFields()) {
+            // the saved JSON is the source of the next changes (the edits keep their cursors and undo)
+            m_mossSource = m_file.candidates().first().text;
+            m_mossSpans = MossLayout::valueSpans(m_mossSource);
+            for(int i = 0; i < m_mossFields.size() && i < m_candidates.size(); i++)
+                m_mossFields[i].shown = m_candidates[i].text->toPlainText();
+        }
         emit notify(tr("Saved %1").arg(name));
-    else
+    } else
         emit notify(tr("Could not save %1").arg(name));
     updateState();
 }
@@ -615,15 +653,27 @@ void CaptionOverlay::updateState()
         m_fileLabel->setText(name);
     m_fileLabel->setToolTip(QDir::toNativeSeparators(m_file.path()));
 
+    // the texts of a MOSS-Image caption have fixed titles, and are not added, moved nor removed
+    const bool fields = isMossFields();
+    m_addButton->setVisible(!fields);
+    m_mossButton->setVisible(fields || m_mossDetected);
+    m_mossButton->setIcon(m_icons.value(fields ? "braces" : "rects"));
+    m_mossButton->setToolTip(fields ? tr("Edit the caption as JSON") : tr("Edit the texts of the MOSS-Image caption"));
+
     // the titles are needed for several candidates, or for the name of the first one
-    const bool titles = m_candidates.size() > 1 || !m_candidates.first().name->text().isEmpty();
+    const bool titles = fields || m_candidates.size() > 1 || !m_candidates.first().name->text().isEmpty();
     const bool mouseOver = underMouse();
     for(int i = 0; i < m_candidates.size(); i++) {
         const Candidate& c = m_candidates[i];
         c.titleRow->setVisible(titles);
         c.box->layout()->setContentsMargins(SECTION_MARGIN, titles ? 0 : 2, SECTION_MARGIN, SECTION_MARGIN);
-        c.name->setPlaceholderText(tr("Caption %1").arg(i + 1));
-        c.text->setPlaceholderText(tr("Empty caption"));
+        c.name->setReadOnly(fields);
+        c.name->setFocusPolicy(fields ? Qt::NoFocus : Qt::ClickFocus);
+        c.name->setCursor(fields ? Qt::ArrowCursor : Qt::IBeamCursor);
+        c.name->setPlaceholderText(fields ? QString() : tr("Caption %1").arg(i + 1));
+        c.name->setToolTip(fields && i < m_mossFields.size() ? m_mossFields[i].path
+                                  : tr("The name of this caption, saved as a comment on its \"%1\" line").arg(CaptionFile::Separator));
+        c.text->setPlaceholderText(fields ? QString() : tr("Empty caption"));
         setStyleProperty(c.box, "first", i == 0);
         // (the cursor position is asked only under the mouse: it is slow on X11)
         updateButtons(c.box, mouseOver && c.box->isVisible() && c.box->rect().contains(c.box->mapFromGlobal(QCursor::pos())));
@@ -637,10 +687,11 @@ void CaptionOverlay::updateButtons(QWidget *box, bool hovered)
         return;
     const Candidate& c = m_candidates[index];
     const int count = m_candidates.size();
-    c.up->setVisible(hovered && index > 0);
-    c.down->setVisible(hovered && index < count - 1);
+    const bool fields = isMossFields();
+    c.up->setVisible(hovered && !fields && index > 0);
+    c.down->setVisible(hovered && !fields && index < count - 1);
     c.copy->setVisible(hovered);
-    c.remove->setVisible(hovered && count > 1);
+    c.remove->setVisible(hovered && !fields && count > 1);
 }
 
 void CaptionOverlay::updateVisibility()
@@ -655,7 +706,184 @@ void CaptionOverlay::updateVisibility()
         if(hasEditFocus())
             m_view->setFocus(Qt::OtherFocusReason);
         hide();
+        // hidden widgets get no Leave
+        m_hoveredBox = nullptr;
     }
+    updateLayoutBoxes();
+}
+
+QList<CaptionOverlay::MossField> CaptionOverlay::mossFields(const QString &json, MossLayout &layout, QHash<QString, JsonSpan> &spans)
+{
+    QList<MossField> fields;
+    // only the JSON, without natural language around it
+    const QString trimmed = json.trimmed();
+    if(!trimmed.startsWith('{') || !trimmed.endsWith('}'))
+        return fields;
+    layout = MossLayout::parse(json);
+    if(!layout.isValid())
+        return fields;
+    spans = MossLayout::valueSpans(json);
+    auto add = [&](const QString& title, const QString& path, bool list, int item) {
+        const auto it = spans.constFind(path);
+        if(it != spans.constEnd() && it->start < json.size() && json.at(it->start) == QChar(list ? '[' : '"'))
+            fields << MossField{title, path, list, item, QString()};
+    };
+    if(layout.kind == MossLayout::Layout) {
+        add(tr("Summary"), "summary/caption", false, -1);
+        add(tr("Meta"), "summary/meta", true, -1);
+        add(tr("Palette"), "summary/palette", true, -1);
+        for(int i = 0; i < layout.items.size(); i++) {
+            const QString path = QString("items/%1").arg(i);
+            const QString label = layout.items[i].label;
+            const QString title = label.isEmpty() ? QString::number(i + 1) : QString("%1 %2").arg(i + 1).arg(label);
+            add(title, path + "/caption", false, i);
+            add(QString("%1 %2 %3").arg(title, QString(QChar(0x00b7)), tr("written text")), path + "/text", false, i);
+        }
+    } else {
+        add(tr("Long"), "caption/long", false, -1);
+        add(tr("Medium"), "caption/medium", false, -1);
+        add(tr("Short"), "caption/short", false, -1);
+    }
+    return fields;
+}
+
+bool CaptionOverlay::loadMossFields(const QString &json)
+{
+    MossLayout layout;
+    QHash<QString, JsonSpan> spans;
+    QList<MossField> fields = mossFields(json, layout, spans);
+    if(fields.isEmpty())
+        return false;
+    while(m_candidates.size() > fields.size())
+        releaseCandidate(m_candidates.size() - 1);
+    while(m_candidates.size() < fields.size())
+        appendCandidate();
+    for(int i = 0; i < fields.size(); i++) {
+        const Candidate& c = m_candidates[i];
+        const JsonSpan span = spans.value(fields[i].path);
+        const QJsonValue value = QJsonDocument::fromJson(("[" + json.mid(span.start, span.end - span.start) + "]").toUtf8())
+                                 .array().at(0);
+        QString text;
+        if(fields[i].list) {
+            QStringList parts;
+            for(const QJsonValue& part : value.toArray())
+                parts << part.toString();
+            text = parts.join(", ");
+        } else {
+            text = value.toString();
+        }
+        QSignalBlocker textBlocker(c.text);
+        QSignalBlocker nameBlocker(c.name);
+        c.name->setText(fields[i].title);
+        // also clears the undo history of the previous image
+        c.text->setPlainText(text);
+        c.text->moveCursor(QTextCursor::Start);
+        // what the edit gives back (e.g. no-break spaces become spaces), so that an unchanged text is not written again
+        fields[i].shown = c.text->toPlainText();
+    }
+    m_mossSource = json;
+    m_mossLayout = layout;
+    m_mossSpans = spans;
+    m_mossFields = fields;
+    return true;
+}
+
+QString CaptionOverlay::mossText() const
+{
+    // the style of the file: only ASCII with \u escapes (Python), and compact (JavaScript) or with spaces (Python)
+    bool ascii = m_mossSource.contains("\\u");
+    for(const QChar c : m_mossSource) {
+        if(c.unicode() > 0x7f) {
+            ascii = false;
+            break;
+        }
+    }
+    const QString separator = m_mossSource.contains("\": ") ? ", " : ",";
+    QList<QPair<JsonSpan, QString>> replacements;
+    for(int i = 0; i < m_mossFields.size() && i < m_candidates.size(); i++) {
+        const MossField& field = m_mossFields[i];
+        const QString text = m_candidates[i].text->toPlainText();
+        if(text == field.shown || !m_mossSpans.contains(field.path))
+            continue;
+        QString value;
+        if(field.list) {
+            QStringList quoted;
+            for(const QString& part : text.split(',')) {
+                const QString tag = part.trimmed();
+                if(!tag.isEmpty())
+                    quoted << MossLayout::jsonString(tag, ascii);
+            }
+            value = "[" + quoted.join(separator) + "]";
+        } else {
+            value = MossLayout::jsonString(text, ascii);
+        }
+        replacements << qMakePair(m_mossSpans.value(field.path), value);
+    }
+    // from the end, so that the other values stay where they are
+    std::sort(replacements.begin(), replacements.end(),
+              [](const QPair<JsonSpan, QString>& a, const QPair<JsonSpan, QString>& b) { return a.first.start > b.first.start; });
+    QString json = m_mossSource;
+    for(const auto& replacement : replacements)
+        json.replace(replacement.first.start, replacement.first.end - replacement.first.start, replacement.second);
+    return json;
+}
+
+void CaptionOverlay::toggleMossFields()
+{
+    const bool focused = hasEditFocus();
+    if(isMossFields()) {
+        // the edited JSON in one box
+        const QString json = mossText();
+        qApp->setCaptionOverlayMossFields(false);
+        m_mossFields.clear();
+        while(m_candidates.size() > 1)
+            releaseCandidate(m_candidates.size() - 1);
+        if(m_candidates.isEmpty())
+            appendCandidate();
+        const Candidate& c = m_candidates.first();
+        QSignalBlocker textBlocker(c.text);
+        QSignalBlocker nameBlocker(c.name);
+        c.name->clear();
+        c.text->setPlainText(json);
+        c.text->moveCursor(QTextCursor::Start);
+    } else {
+        const QList<CaptionCandidate> candidates = editedCandidates();
+        if(candidates.size() != 1 || !candidates.first().name.isEmpty() || !loadMossFields(candidates.first().text)) {
+            emit notify(tr("The caption is not in the JSON of MOSS-Image"));
+            return;
+        }
+        qApp->setCaptionOverlayMossFields(true);
+    }
+    updateState();
+    relayout();
+    if(focused)
+        focusText(0);
+    updateLayoutBoxes();
+}
+
+void CaptionOverlay::updateLayoutBoxes()
+{
+    // the item under the mouse, else the item being edited, else all the boxes while the mouse is over the editor
+    int item = -2;
+    if(isMossFields() && m_mossLayout.kind == MossLayout::Layout && isVisible()) {
+        auto itemOf = [this](int index) { return index >= 0 && index < m_mossFields.size() ? m_mossFields[index].item : -1; };
+        int focused = -1;
+        for(int i = 0; i < m_candidates.size(); i++) {
+            if(m_candidates[i].text->hasFocus())
+                focused = i;
+        }
+        const int hovered = itemOf(indexOf(m_hoveredBox));
+        if(hovered >= 0)
+            item = hovered;
+        else if(itemOf(focused) >= 0)
+            item = itemOf(focused);
+        else if(underMouse())
+            item = -1;
+    }
+    if(item == -2 && m_boxesItem == -2)
+        return;
+    m_boxesItem = item;
+    emit layoutBoxesChanged(m_imagePath, item >= -1 ? m_mossLayout : MossLayout(), qMax(-1, item));
 }
 
 bool CaptionOverlay::hasEditFocus() const

@@ -1392,5 +1392,11 @@ PromptInfo PromptReader::read(const QByteArray &bytes, const QImage &image)
         return PromptInfo();
     if(info.SettingText.isEmpty())
         info.SettingText = joinSettings(info.Settings);
+    // MOSS-Image takes a layout in JSON as its prompt
+    if(info.PositiveParts.isEmpty() && info.Positive.contains('{')) {
+        info.Layout = MossLayout::parse(info.Positive);
+        if(info.Layout.kind != MossLayout::Layout)
+            info.Layout = MossLayout();
+    }
     return info;
 }

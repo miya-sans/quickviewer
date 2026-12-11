@@ -254,6 +254,118 @@ void ImageView::updateSignages()
     }
 }
 
+namespace {
+
+/**
+ * @brief isImagePath the image with the path in the volume (ImageContent::Path, e.g. "sub/image.png"),
+ * given by the same path or by its full path
+ */
+bool isImagePath(const QString& volumePath, const QString& path)
+{
+    if(volumePath.isEmpty() || path.isEmpty())
+        return false;
+    const QString name = QDir::fromNativeSeparators(volumePath);
+    const QString other = QDir::fromNativeSeparators(path);
+    return other.compare(name, Qt::CaseInsensitive) == 0 || other.endsWith('/' + name, Qt::CaseInsensitive);
+}
+
+} // namespace
+
+void ImageView::setLayoutBoxes(int source, const QString &imagePath, const MossLayout &layout, int highlighted)
+{
+    if(source < 0 || source > 1)
+        return;
+    LayoutBoxes& boxes = m_layoutBoxes[source];
+    const bool valid = layout.isValid() && !layout.items.isEmpty();
+    boxes.imagePath = valid ? imagePath : QString();
+    boxes.layout = valid ? layout : MossLayout();
+    boxes.highlighted = valid ? highlighted : -1;
+    if(valid)
+        m_layoutBoxesSource = source;
+    else if(m_layoutBoxesSource == source)
+        m_layoutBoxesSource = m_layoutBoxes[1 - source].layout.isValid() ? 1 - source : -1;
+    viewport()->update();
+}
+
+void ImageView::drawForeground(QPainter *painter, const QRectF &rect)
+{
+    QGraphicsView::drawForeground(painter, rect);
+    if(m_layoutBoxesSource < 0)
+        return;
+    const LayoutBoxes& boxes = m_layoutBoxes[m_layoutBoxesSource];
+    const PageContent* page = nullptr;
+    for(const PageContent& content : std::as_const(m_pages)) {
+        if(isImagePath(content.Ic.Path, boxes.imagePath)) {
+            page = &content;
+            break;
+        }
+    }
+    if(!page || !page->GrItem || page->Ic.Image.isNull())
+        return;
+    // the whole image in the coordinates of its item (a pixmap of the loaded or the resized image)
+    QRectF itemRect = page->GrItem->boundingRect();
+    if(const QGraphicsPixmapItem* pixmapItem = dynamic_cast<const QGraphicsPixmapItem*>(page->GrItem))
+        itemRect = QRectF(pixmapItem->offset(), pixmapItem->pixmap().deviceIndependentSize());
+    const QSizeF imageSize = page->Ic.BaseSize.isValid() ? QSizeF(page->Ic.BaseSize) : QSizeF(page->Ic.ImportSize);
+    if(itemRect.isEmpty() || imageSize.isEmpty())
+        return;
+
+    // drawn in the pixels of the viewport, so that the lines and the names keep their size when zooming.
+    // The item also has the rotation of the page
+    const QTransform toViewport = painter->worldTransform();
+    auto map = [&](const QRectF& fraction) {
+        const QRectF part(itemRect.left() + fraction.left() * itemRect.width(), itemRect.top() + fraction.top() * itemRect.height(),
+                          fraction.width() * itemRect.width(), fraction.height() * itemRect.height());
+        return toViewport.map(page->GrItem->mapToScene(part));
+    };
+    painter->save();
+    painter->resetTransform();
+    painter->setRenderHint(QPainter::Antialiasing);
+    // boxes beyond the canvas are cut at the edges of the image
+    QPainterPath image;
+    image.addPolygon(map(QRectF(0, 0, 1, 1)));
+    image.closeSubpath();
+    painter->setClipPath(image);
+    painter->setBrush(Qt::NoBrush);
+
+    // a dark line under a light one, so that the boxes are seen on bright and dark images
+    auto drawBox = [&](const QPolygonF& polygon, qreal width, int alpha) {
+        painter->setPen(QPen(QColor(0, 0, 0, alpha * 2 / 3), width + 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter->drawPolygon(polygon);
+        painter->setPen(QPen(QColor(255, 255, 255, alpha), width, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter->drawPolygon(polygon);
+    };
+    const MossLayout& layout = boxes.layout;
+    for(int i = 0; i < layout.items.size(); i++) {
+        const QRectF fraction = layout.boxRect(i, imageSize);
+        if(i != boxes.highlighted && fraction.isValid())
+            drawBox(map(fraction), 1, boxes.highlighted < 0 ? 170 : 110);
+    }
+    const QRectF fraction = layout.boxRect(boxes.highlighted, imageSize);
+    if(fraction.isValid()) {
+        const QPolygonF polygon = map(fraction);
+        QPainterPath area;
+        area.addPolygon(polygon);
+        painter->fillPath(area, QColor(255, 255, 255, 28));
+        drawBox(polygon, 2, 235);
+        // the name at the top left of the box (only the highlighted one, so that the names never cover each other)
+        const MossItem& item = layout.items[boxes.highlighted];
+        const QString name = item.label.isEmpty() ? QString::number(boxes.highlighted + 1)
+                                                  : QString("%1 %2").arg(boxes.highlighted + 1).arg(item.label);
+        QFont font = this->font();
+        if(font.pointSizeF() > 0)
+            font.setPointSizeF(font.pointSizeF() * 0.9);
+        const QFontMetrics metrics(font);
+        const QRectF bounds = polygon.boundingRect() & image.boundingRect();
+        const QRectF label(bounds.topLeft() + QPointF(2, 2), QSizeF(metrics.horizontalAdvance(name) + 8, metrics.height() + 2));
+        painter->fillRect(label, QColor(0, 0, 0, 170));
+        painter->setFont(font);
+        painter->setPen(QColor(0xdd, 0xdd, 0xdd));
+        painter->drawText(label, Qt::AlignCenter, name);
+    }
+    painter->restore();
+}
+
 static bool s_lastLoupeMode;
 
 void ImageView::setSceneRectMode(bool scrolled, const QRect &sceneRect)

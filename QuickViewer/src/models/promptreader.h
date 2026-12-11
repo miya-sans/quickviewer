@@ -9,6 +9,8 @@
 #include <QString>
 #include <QStringList>
 
+#include "mosslayout.h"
+
 typedef QList<QPair<QString, QString> > PromptPairs;
 
 /**
@@ -37,6 +39,10 @@ public:
      * @brief SettingText the settings as one text, e.g. 'Steps: 25, Sampler: Euler a, ...'
      */
     QString SettingText;
+    /**
+     * @brief Layout the layout of a MOSS-Image prompt (JSON with a summary and items with boxes), if the prompt is one
+     */
+    MossLayout Layout;
 
     bool isValid() const { return !Positive.isEmpty() || !Negative.isEmpty(); }
     /**
