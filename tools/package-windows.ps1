@@ -19,12 +19,15 @@ Copy-Item "$root\QuickViewer\translations\*.qm", "$root\QuickViewer\translations
 Copy-Item "$root\QuickViewer\database\schema.sql", "$root\QuickViewer\database\thumbnail.sqlite3.db" "$dist\database"
 
 # Only what the app uses, with the same options as the CI
+# (its warnings on stderr would stop Windows PowerShell with "Stop")
+$ErrorActionPreference = "Continue"
 windeployqt --release --no-compiler-runtime --no-translations --no-opengl-sw `
     --no-system-d3d-compiler --no-system-dxc-compiler `
     --skip-plugin-types generic,networkinformation,tls `
     --exclude-plugins qsqlmimer,qsqlodbc,qsqlpsql `
     "$dist\QuickViewer.exe" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
+$ErrorActionPreference = "Stop"
 
 # The Visual C++ runtime DLLs next to the exe
 $crt = Get-ChildItem "$env:VCToolsRedistDir\x64" -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1

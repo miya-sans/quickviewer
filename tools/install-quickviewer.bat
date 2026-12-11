@@ -1,26 +1,64 @@
 @echo off
 setlocal
-rem Installs the QuickViewer folder next to this file into C:\Program Files\QuickViewer.
-rem Asks for administrator rights, closes QuickViewer, keeps the previous version in "QuickViewer.previous".
-rem The settings (%APPDATA%\QuickViewer\quickviewer.ini) are not touched.
+rem Builds QuickViewer when its source changed since the last build (tools\build-windows.ps1),
+rem then installs it into C:\Program Files\QuickViewer.
+rem - Administrator rights are asked only for the installation.
+rem - QuickViewer is closed first like with its close button, so it saves its settings and captions,
+rem   and it is started again afterwards if it was running.
+rem - The previous version is kept in "C:\Program Files\QuickViewer.previous".
+rem - The settings (%APPDATA%\QuickViewer\quickviewer.ini) are not touched.
+rem It runs from the repository (tools) or from a copy in build\package; without a repository next to it,
+rem it installs the QuickViewer folder next to it.
 
-set "SRC=%~dp0QuickViewer"
 set "DEST=%ProgramFiles%\QuickViewer"
+set "REPO="
+if exist "%~dp0..\QVproject.pro" set "REPO=%~dp0.."
+if exist "%~dp0..\..\QVproject.pro" set "REPO=%~dp0..\.."
+if defined REPO for %%I in ("%REPO%") do set "REPO=%%~fI"
+set "SRC=%~dp0QuickViewer"
+if defined REPO set "SRC=%REPO%\build\package\QuickViewer"
 
-if not exist "%SRC%\QuickViewer.exe" (
-    echo There is no QuickViewer folder next to this file: "%SRC%"
+if /i "%~1"=="/install" goto install
+
+if not defined REPO goto check
+echo Checking the source of QuickViewer in "%REPO%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO%\tools\build-windows.ps1"
+if errorlevel 1 (
+    echo.
+    echo The build failed, so QuickViewer was not installed.
     pause
     exit /b 1
 )
 
-rem Program Files needs administrator rights
-net session >nul 2>&1
-if errorlevel 1 (
-    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
-    exit /b
+:check
+if not exist "%SRC%\QuickViewer.exe" (
+    echo There is no QuickViewer to install in "%SRC%"
+    pause
+    exit /b 1
+)
+fc /b "%SRC%\QuickViewer.exe" "%DEST%\QuickViewer.exe" >nul 2>&1
+if not errorlevel 1 (
+    echo This build is already installed in "%DEST%".
+    pause
+    exit /b 0
 )
 
-rem QuickViewer is closed like with its close button, so it saves its settings and captions
+set "RESTART="
+tasklist /FI "IMAGENAME eq QuickViewer.exe" | find /I "QuickViewer.exe" >nul && set "RESTART=1"
+echo Installing into "%DEST%" (Windows asks for administrator rights)
+powershell -NoProfile -Command "try { $p = Start-Process -FilePath '%~f0' -ArgumentList '/install' -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { exit 1 }"
+if errorlevel 1 (
+    echo QuickViewer was not installed.
+    pause
+    exit /b 1
+)
+echo QuickViewer is installed in "%DEST%".
+if defined RESTART start "" "%DEST%\QuickViewer.exe"
+pause
+exit /b 0
+
+:install
+rem (as administrator, in its own window)
 tasklist /FI "IMAGENAME eq QuickViewer.exe" | find /I "QuickViewer.exe" >nul
 if not errorlevel 1 (
     echo Closing QuickViewer...
@@ -47,5 +85,4 @@ if errorlevel 8 (
     pause
     exit /b 1
 )
-echo QuickViewer is installed in "%DEST%".
-pause
+exit /b 0
