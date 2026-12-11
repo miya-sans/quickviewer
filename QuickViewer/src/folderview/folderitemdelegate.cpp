@@ -24,10 +24,9 @@ void FolderItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
     do {
         if(!qApp->ShowReadProgress() || index.column()!=0)
             break;
-        QString path = QDir::fromNativeSeparators(m_folderWindow->itemPath(index));
-        if(!qApp->bookshelfManager()->contains(path))
+        BookProgress book;
+        if(!qApp->bookshelfManager()->find(m_folderWindow->itemPath(index), book) || book.Pages <= 0)
             break;
-        BookProgress book = qApp->bookshelfManager()->at(path);
         QRect rect(option.rect);
         QPoint begin(rect.left()+30, rect.top()+PROGRESS_HEIGHT);
         //        painter->drawLine(begin, QPoint(begin.x()+100, begin.y()));
