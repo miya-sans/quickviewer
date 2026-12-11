@@ -156,9 +156,9 @@ private:
     QList<CaptionCandidate> editedCandidates(int source) const;
     bool isModified(int source) const;
     /**
-     * @brief diskTexts the caption files on the disk, to see whether another application changed them
+     * @brief diskStamps the sizes and times of the caption files on the disk, to see whether another application changed them
      */
-    QHash<QString, QString> diskTexts() const;
+    QHash<QString, QString> diskStamps() const;
     /**
      * @brief load reads the caption files of the image into the boxes
      */
@@ -169,6 +169,7 @@ private:
      */
     void updateState();
     void updateButtons(QWidget* box, bool hovered);
+    bool shouldShow() const;
     void updateVisibility();
     /**
      * @brief mossFields the texts of a caption in JSON, empty when it is not one: a MOSS-Image layout or caption,
@@ -212,8 +213,8 @@ private:
     QString m_imagePath;
     // the caption files of the image that exist, in the order of SUFFIXES
     QList<Source> m_sources;
-    // the files on the disk when they were read
-    QHash<QString, QString> m_diskTexts;
+    // the sizes and times of the files on the disk when they were read
+    QHash<QString, QString> m_diskStamps;
 
     QWidget* m_header;
     QLabel* m_fileLabel;

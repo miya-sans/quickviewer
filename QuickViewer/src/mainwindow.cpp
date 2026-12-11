@@ -122,6 +122,17 @@ MainWindow::MainWindow(QWidget *parent)
     // 'Copy to Folder' shows where the image was copied with this notification
     m_toast = new ToastNotification(ui->graphicsView);
 
+    // The first text in a script that the font lacks (e.g. Japanese in a caption) makes Qt look for a fallback font,
+    // which took about half a second on Windows and stopped the pages while a key was held. Looked up once in the
+    // background at the start, the fallback fonts are then ready for the overlays
+    QThreadPool::globalInstance()->start([font = font()] {
+        QTextDocument document;
+        document.setDefaultFont(font);
+        document.setPlainText(QString::fromUtf8("\u3042\u30a2\u6f22\u5b57 \u6c49\u8bed \ud55c\uad6d\uc5b4 \u2605\u266a\u2192\u2460 \U0001f600"));
+        document.setTextWidth(400);
+        document.size();
+    });
+
     // The prompt of images made with Stable Diffusion is shown at the bottom right (P)
     m_promptOverlay = new PromptOverlay(ui->graphicsView);
     connect(m_promptOverlay, &PromptOverlay::notify, this, [this](const QString& message) {

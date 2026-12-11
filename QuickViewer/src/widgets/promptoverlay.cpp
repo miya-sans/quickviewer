@@ -68,6 +68,7 @@ public:
         setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         document()->setDocumentMargin(0);
         viewport()->setCursor(Qt::IBeamCursor);
+        connect(document(), &QTextDocument::contentsChanged, this, [this] { m_measuredWidth = -1; });
     }
     struct Heights {
         int line;
@@ -81,6 +82,9 @@ public:
      */
     Heights contentHeights(int width, int lines) const
     {
+        // measured again only when the text, the font or the width changed (the overlay is laid out several times per image)
+        if(width == m_measuredWidth && lines == m_measuredLines)
+            return m_measured;
         QScopedPointer<QTextDocument> doc(document()->clone());
         doc->setDefaultFont(font());
         doc->setDefaultTextOption(document()->defaultTextOption());
@@ -101,6 +105,9 @@ public:
                     heights.lines = bottom;
             }
         }
+        m_measuredWidth = width;
+        m_measuredLines = lines;
+        m_measured = heights;
         return heights;
     }
 
@@ -124,6 +131,17 @@ protected:
         menu.exec(event->globalPos());
         event->accept();
     }
+    void changeEvent(QEvent* event) override
+    {
+        if(event->type() == QEvent::FontChange)
+            m_measuredWidth = -1;
+        QTextEdit::changeEvent(event);
+    }
+
+private:
+    mutable int m_measuredWidth = -1;
+    mutable int m_measuredLines = 0;
+    mutable Heights m_measured = {0, 0, 0};
 };
 
 /**

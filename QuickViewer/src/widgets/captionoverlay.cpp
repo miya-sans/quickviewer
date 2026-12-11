@@ -71,6 +71,7 @@ public:
         setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         document()->setDocumentMargin(0);
         viewport()->setCursor(Qt::IBeamCursor);
+        connect(document(), &QTextDocument::contentsChanged, this, [this] { m_measuredWidth = -1; });
     }
     struct Heights {
         int line;
@@ -84,6 +85,9 @@ public:
      */
     Heights contentHeights(int width, int lines) const
     {
+        // measured again only when the text, the font or the width changed (the overlay is laid out several times per image)
+        if(width == m_measuredWidth && lines == m_measuredLines)
+            return m_measured;
         QScopedPointer<QTextDocument> doc(document()->clone());
         doc->setDefaultFont(font());
         doc->setDefaultTextOption(document()->defaultTextOption());
@@ -104,6 +108,9 @@ public:
                     heights.lines = bottom;
             }
         }
+        m_measuredWidth = width;
+        m_measuredLines = lines;
+        m_measured = heights;
         return heights;
     }
 
@@ -122,6 +129,17 @@ protected:
         execMenu(createStandardContextMenu(event->pos()), this, event->globalPos());
         event->accept();
     }
+    void changeEvent(QEvent* event) override
+    {
+        if(event->type() == QEvent::FontChange)
+            m_measuredWidth = -1;
+        QTextEdit::changeEvent(event);
+    }
+
+private:
+    mutable int m_measuredWidth = -1;
+    mutable int m_measuredLines = 0;
+    mutable Heights m_measured = {0, 0, 0};
 };
 
 /**
@@ -250,11 +268,15 @@ CaptionOverlay::CaptionOverlay(QAbstractScrollArea *view)
 void CaptionOverlay::setImage(const QString &imagePath)
 {
     if(imagePath == m_imagePath) {
-        // the same image (e.g. the folder was reloaded) keeps the changes in the editor,
-        // and shows the files again when they were changed by another application
-        if(m_enabled && !imagePath.isEmpty() && !isModified() && diskTexts() != m_diskTexts)
+        // the same image (e.g. the folder was reloaded, or the image was loaded after the page changed) keeps the changes
+        // in the editor, and shows the files again when they were changed by another application (their sizes and times).
+        // Otherwise nothing is done: this is called twice for each page
+        if(m_enabled && !imagePath.isEmpty() && !isModified() && diskStamps() != m_diskStamps) {
             load();
-        updateVisibility();
+            updateVisibility();
+        } else if(isVisible() != shouldShow()) {
+            updateVisibility();
+        }
         return;
     }
     saveChanges();
@@ -605,10 +627,17 @@ void CaptionOverlay::setBoxes(const QList<QList<CaptionCandidate>> &boxes)
             c.source = s;
             QSignalBlocker textBlocker(c.text);
             QSignalBlocker nameBlocker(c.name);
-            c.name->setText(boxes[s][k].name);
-            // also clears the undo history of the previous image
-            c.text->setPlainText(boxes[s][k].text);
-            c.text->moveCursor(QTextCursor::Start);
+            if(c.name->text() != boxes[s][k].name)
+                c.name->setText(boxes[s][k].name);
+            // a text is set only when it changed (setting and laying it out is the slow part when the pages are turned fast).
+            // The undo history of the previous image is cleared in both cases
+            if(c.text->toPlainText() != boxes[s][k].text) {
+                c.text->setPlainText(boxes[s][k].text);
+            } else {
+                c.text->document()->clearUndoRedoStacks();
+            }
+            if(c.text->textCursor().position() != 0)
+                c.text->moveCursor(QTextCursor::Start);
             // what the edit gives back (e.g. no-break spaces become spaces), so that an unchanged text is not written again
             if(s < m_sources.size() && k < m_sources[s].fields.size())
                 m_sources[s].fields[k].shown = c.text->toPlainText();
@@ -730,20 +759,22 @@ QList<CaptionCandidate> CaptionOverlay::editedCandidates(int source) const
     return candidates;
 }
 
-QHash<QString, QString> CaptionOverlay::diskTexts() const
+QHash<QString, QString> CaptionOverlay::diskStamps() const
 {
-    QHash<QString, QString> texts;
+    QHash<QString, QString> stamps;
     for(const QString& suffix : captionSuffixes()) {
-        QFile file(CaptionFile::captionPath(m_imagePath, suffix));
-        if(file.open(QIODevice::ReadOnly))
-            texts.insert(suffix, QString::fromUtf8(file.readAll()));
+        const QFileInfo info(CaptionFile::captionPath(m_imagePath, suffix));
+        if(info.exists())
+            stamps.insert(suffix, QString("%1 %2").arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch()));
     }
-    return texts;
+    return stamps;
 }
 
 void CaptionOverlay::load()
 {
     const bool focused = hasEditFocus();
+    // before reading, so that a file changed meanwhile is read again
+    m_diskStamps = diskStamps();
     m_sources.clear();
     QList<QList<CaptionCandidate>> boxes;
     for(const QString& suffix : captionSuffixes()) {
@@ -772,7 +803,6 @@ void CaptionOverlay::load()
         m_sources << source;
         boxes << texts;
     }
-    m_diskTexts = diskTexts();
     // the callers lay it out with updateVisibility()
     setBoxes(boxes);
     updateState();
@@ -808,7 +838,7 @@ void CaptionOverlay::save()
                 source.fields[k].shown = m_candidates[first + k].text->toPlainText();
         }
     }
-    m_diskTexts = diskTexts();
+    m_diskStamps = diskStamps();
     if(!failed.isEmpty())
         emit notify(tr("Could not save %1").arg(failed.join(", ")));
     else
@@ -889,10 +919,15 @@ void CaptionOverlay::updateButtons(QWidget *box, bool hovered)
     c.remove->setVisible(hovered && !fields && count > 1);
 }
 
-void CaptionOverlay::updateVisibility()
+bool CaptionOverlay::shouldShow() const
 {
     // only images with a caption file, like the prompt only for images with generation data
-    if(m_enabled && !m_imagePath.isEmpty() && !m_sources.isEmpty() && m_sources.first().file.imagePath() == m_imagePath) {
+    return m_enabled && !m_imagePath.isEmpty() && !m_sources.isEmpty() && m_sources.first().file.imagePath() == m_imagePath;
+}
+
+void CaptionOverlay::updateVisibility()
+{
+    if(shouldShow()) {
         relayout();
         show();
         raise();
