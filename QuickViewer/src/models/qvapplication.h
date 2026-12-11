@@ -300,6 +300,11 @@ public:
      */
     bool CaptionOverlayMossFields() { return m_captionOverlayMossFields; }
     void setCaptionOverlayMossFields(bool fields);
+    /**
+     * @brief CaptionOverlayFolded the caption files (by suffix, e.g. "json") whose texts are folded in the caption editor
+     */
+    QStringList CaptionOverlayFolded() { return m_captionOverlayFolded; }
+    void setCaptionOverlayFolded(const QStringList& suffixes);
 
     // History
     int MaxHistoryCount() { return m_maxHistoryCount; }
@@ -554,6 +559,7 @@ private:
     int m_captionOverlayAlignment;
     QPoint m_captionOverlayOffset;
     bool m_captionOverlayMossFields;
+    QStringList m_captionOverlayFolded;
 
     QSettings* m_settings;
     BookProgressManager* m_bookshelfManager;

@@ -536,6 +536,16 @@ void QVApplication::setCaptionOverlayMossFields(bool fields)
     m_settings->setValue("CaptionOverlay/MossFields", fields);
 }
 
+void QVApplication::setCaptionOverlayFolded(const QStringList &suffixes)
+{
+    m_captionOverlayFolded = suffixes;
+    // (an empty list would be written as "@Invalid()")
+    if(suffixes.isEmpty())
+        m_settings->remove("CaptionOverlay/Folded");
+    else
+        m_settings->setValue("CaptionOverlay/Folded", suffixes);
+}
+
 void QVApplication::setUiTheme(QString uiTheme)
 {
     QFile file(":/themes/"+uiTheme+".qss"); // Resource files
@@ -706,6 +716,7 @@ void QVApplication::loadSettings()
     m_captionOverlayAlignment = m_settings->value("Alignment", int(Qt::AlignLeft | Qt::AlignBottom)).toInt();
     m_captionOverlayOffset = m_settings->value("Offset", QPoint(12, 12)).toPoint();
     m_captionOverlayMossFields = m_settings->value("MossFields", true).toBool();
+    m_captionOverlayFolded = m_settings->value("Folded", QStringList()).toStringList();
     m_settings->endGroup();
 
     // Folder
