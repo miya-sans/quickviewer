@@ -58,7 +58,7 @@ pause
 exit /b 0
 
 :install
-rem (as administrator, in its own window)
+rem (as administrator, in its own window. It does not inherit the variables of the window that started it)
 tasklist /FI "IMAGENAME eq QuickViewer.exe" | find /I "QuickViewer.exe" >nul
 if not errorlevel 1 (
     echo Closing QuickViewer...
@@ -76,10 +76,10 @@ exit /b 1
 if exist "%DEST%\QuickViewer.exe" (
     echo Keeping the previous version in "%DEST%.previous"
     if exist "%DEST%.previous" rmdir /s /q "%DEST%.previous"
-    robocopy "%DEST%" "%DEST%.previous" /E /NFL /NDL /NJH /NJS /NP >nul
+    robocopy "%DEST%" "%DEST%.previous" /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP >nul
 )
 echo Copying to "%DEST%"
-robocopy "%SRC%" "%DEST%" /E /NFL /NDL /NJH /NJS /NP
+robocopy "%SRC%" "%DEST%" /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP
 if errorlevel 8 (
     echo Copying failed.
     pause
