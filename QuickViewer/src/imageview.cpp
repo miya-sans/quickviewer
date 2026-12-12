@@ -254,6 +254,149 @@ void ImageView::updateSignages()
     }
 }
 
+namespace {
+
+/**
+ * @brief isImagePath the image with the path in the volume (ImageContent::Path, e.g. "sub/image.png"),
+ * given by the same path or by its full path
+ */
+bool isImagePath(const QString& volumePath, const QString& path)
+{
+    if(volumePath.isEmpty() || path.isEmpty())
+        return false;
+    const QString name = QDir::fromNativeSeparators(volumePath);
+    const QString other = QDir::fromNativeSeparators(path);
+    return other.compare(name, Qt::CaseInsensitive) == 0 || other.endsWith('/' + name, Qt::CaseInsensitive);
+}
+
+} // namespace
+
+void ImageView::setLayoutBoxes(int source, const QString &imagePath, const MossLayout &layout, int highlighted)
+{
+    if(source < 0 || source > 1)
+        return;
+    LayoutBoxes& boxes = m_layoutBoxes[source];
+    const bool valid = layout.isValid() && !layout.items.isEmpty();
+    boxes.imagePath = valid ? imagePath : QString();
+    boxes.layout = valid ? layout : MossLayout();
+    boxes.highlighted = valid ? highlighted : -1;
+    if(valid)
+        m_layoutBoxesSource = source;
+    else if(m_layoutBoxesSource == source)
+        m_layoutBoxesSource = m_layoutBoxes[1 - source].layout.isValid() ? 1 - source : -1;
+    viewport()->update();
+}
+
+void ImageView::drawForeground(QPainter *painter, const QRectF &rect)
+{
+    QGraphicsView::drawForeground(painter, rect);
+    if(m_layoutBoxesSource < 0)
+        return;
+    const LayoutBoxes& boxes = m_layoutBoxes[m_layoutBoxesSource];
+    const PageContent* page = nullptr;
+    for(const PageContent& content : std::as_const(m_pages)) {
+        if(isImagePath(content.Ic.Path, boxes.imagePath)) {
+            page = &content;
+            break;
+        }
+    }
+    if(!page || !page->GrItem || page->Ic.Image.isNull())
+        return;
+    // the whole image in the coordinates of its item (a pixmap of the loaded or the resized image)
+    QRectF itemRect = page->GrItem->boundingRect();
+    if(const QGraphicsPixmapItem* pixmapItem = dynamic_cast<const QGraphicsPixmapItem*>(page->GrItem))
+        itemRect = QRectF(pixmapItem->offset(), pixmapItem->pixmap().deviceIndependentSize());
+    const QSizeF imageSize = page->Ic.BaseSize.isValid() ? QSizeF(page->Ic.BaseSize) : QSizeF(page->Ic.ImportSize);
+    if(itemRect.isEmpty() || imageSize.isEmpty())
+        return;
+
+    // drawn in the pixels of the viewport, so that the lines and the names keep their size when zooming.
+    // The item also has the rotation of the page (a multiple of 90 degrees, so the boxes stay rectangles)
+    const QTransform toViewport = painter->worldTransform();
+    auto map = [&](const QRectF& fraction) {
+        const QRectF part(itemRect.left() + fraction.left() * itemRect.width(), itemRect.top() + fraction.top() * itemRect.height(),
+                          fraction.width() * itemRect.width(), fraction.height() * itemRect.height());
+        return toViewport.map(page->GrItem->mapToScene(part)).boundingRect();
+    };
+    const QRectF image = map(QRectF(0, 0, 1, 1));
+    painter->save();
+    painter->resetTransform();
+    // boxes beyond the canvas are cut at the edges of the image
+    painter->setClipRect(image);
+
+    // like the caption editor of moss-captioner: a border and a tint in the color of the label,
+    // and a tag with the number and the caption at the top left of every box
+    auto color = [](const QString& label) {
+        if(label == "character")
+            return QColor(0xe5, 0x48, 0x4d);
+        if(label == "text")
+            return QColor(0x2f, 0xa8, 0x4f);
+        if(label == "watermark")
+            return QColor(0x9a, 0x96, 0x8e);
+        return QColor(0x2f, 0x8f, 0xe8);
+    };
+    QFont font = this->font();
+    font.setPixelSize(11);
+    const QFontMetricsF metrics(font);
+    painter->setFont(font);
+    const MossLayout& layout = boxes.layout;
+    auto drawBox = [&](int i, const QRectF& box, bool highlighted) {
+        const QColor line = color(layout.items[i].label);
+        QColor tint = line;
+        tint.setAlpha(highlighted ? 56 : 36);
+        painter->fillRect(box, tint);
+        painter->setBrush(Qt::NoBrush);
+        if(highlighted) {
+            // a white ring and a dark one around it
+            painter->setPen(QPen(QColor(0, 0, 0, 0xaa), 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+            painter->drawRect(box.adjusted(-3, -3, 3, 3));
+            painter->setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+            painter->drawRect(box.adjusted(-1, -1, 1, 1));
+        }
+        painter->setPen(QPen(line, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter->drawRect(box.adjusted(1, 1, -1, -1));
+    };
+    auto drawTag = [&](int i, const QRectF& box) {
+        const MossItem& item = layout.items[i];
+        const QString caption = (item.label == "text" && !item.text.isEmpty())
+                ? QString("%1%2%3").arg(QChar(0x201c)).arg(item.text.simplified()).arg(QChar(0x201d)) : item.caption.simplified();
+        const QString text = metrics.elidedText(QString("%1 %2").arg(i + 1).arg(caption), Qt::ElideRight, 250);
+        // at the top left of the part of the box on the image
+        const QRectF visible = box & image;
+        const QRectF tag(visible.topLeft(), QSizeF(qCeil(metrics.horizontalAdvance(text)) + 10, qCeil(metrics.height() * 1.2) + 2));
+        const QColor background = color(item.label);
+        painter->fillRect(tag, background);
+        painter->setPen(item.label == "character" ? Qt::white : Qt::black);
+        painter->setRenderHint(QPainter::TextAntialiasing);
+        painter->drawText(tag.adjusted(5, 0, -5, 0), Qt::AlignLeft | Qt::AlignVCenter, text);
+    };
+    QList<QPair<int, QRectF>> drawn;
+    for(int i = 0; i < layout.items.size(); i++) {
+        const QRectF fraction = layout.boxRect(i, imageSize);
+        if(!fraction.isValid())
+            continue;
+        const QRectF box = map(fraction);
+        if(!(box & image).isEmpty())
+            drawn << qMakePair(i, box);
+    }
+    // the item under the mouse (or being edited) above the others
+    for(const auto& box : std::as_const(drawn)) {
+        if(box.first != boxes.highlighted)
+            drawBox(box.first, box.second, false);
+    }
+    for(const auto& box : std::as_const(drawn)) {
+        if(box.first != boxes.highlighted)
+            drawTag(box.first, box.second);
+    }
+    for(const auto& box : std::as_const(drawn)) {
+        if(box.first == boxes.highlighted) {
+            drawBox(box.first, box.second, true);
+            drawTag(box.first, box.second);
+        }
+    }
+    painter->restore();
+}
+
 static bool s_lastLoupeMode;
 
 void ImageView::setSceneRectMode(bool scrolled, const QRect &sceneRect)

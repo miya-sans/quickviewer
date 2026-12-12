@@ -716,6 +716,8 @@ PromptInfo parseA1111(QString raw)
     const QString version = info.setting({"Version"});
     if(version.startsWith("neo", Qt::CaseInsensitive))
         info.Tool = "Forge Neo";
+    else if(version.startsWith("ComfyUI", Qt::CaseInsensitive))
+        info.Tool = "ComfyUI";
     else if(version.size() > 1 && version.at(0) == 'f' && version.at(1).isDigit())
         info.Tool = "Forge";
     else
@@ -1283,13 +1285,21 @@ PromptInfo readFromExif(const Metadata& meta, const ExifData& exif, const QImage
     if(stealth.isValid())
         return stealth;
     const QString comment = decodeUserComment(exif.userComment);
-    if(comment.isEmpty())
+    // comfyui-image-saver writes A1111 parameters in UserComment and the graph in the Model tag
+    const bool comfy = meta.texts.contains("prompt");
+    if(comment.isEmpty()) {
+        if(comfy)
+            return ComfyGraph(parseJsonObject(meta.texts.value("prompt"))).parse(meta.width, meta.height);
         return PromptInfo();
+    }
     if(comment.contains("sui_image_params"))
         return parseSwarmUI(parseJsonObject(comment));
     if(comment.startsWith('{'))
         return parseEasyDiffusion(parseJsonObject(comment));
-    return parseA1111(comment);
+    PromptInfo info = parseA1111(comment);
+    if(comfy)
+        info.Tool = "ComfyUI";
+    return info;
 }
 
 PromptInfo readFromPngTexts(const Metadata& meta, const ExifData& exif, const QImage& image)
@@ -1381,6 +1391,10 @@ PromptInfo PromptReader::read(const QByteArray &bytes, const QImage &image)
     PromptInfo info;
     // StableSwarmUI used to write its JSON in the Model tag of EXIF
     const QString exifModel = trimNulls(decodeText(exif.model));
+    // ComfyUI savers (comfyui-image-saver, the WebP/JPEG save nodes) write "prompt:{...}" in the Model
+    // tag and "workflow:{...}" in the Make tag of EXIF
+    if(!meta.png && exifModel.startsWith("prompt:") && !meta.texts.contains("prompt"))
+        meta.texts.insert("prompt", exifModel.mid(7));
     if(exifModel.contains("sui_image_params"))
         info = parseSwarmUI(parseJsonObject(exifModel));
     else if(meta.png)
@@ -1392,5 +1406,11 @@ PromptInfo PromptReader::read(const QByteArray &bytes, const QImage &image)
         return PromptInfo();
     if(info.SettingText.isEmpty())
         info.SettingText = joinSettings(info.Settings);
+    // MOSS-Image takes a layout in JSON as its prompt
+    if(info.PositiveParts.isEmpty() && info.Positive.contains('{')) {
+        info.Layout = MossLayout::parse(info.Positive);
+        if(info.Layout.kind != MossLayout::Layout)
+            info.Layout = MossLayout();
+    }
     return info;
 }
