@@ -1294,8 +1294,13 @@ PromptInfo readFromExif(const Metadata& meta, const ExifData& exif, const QImage
     }
     if(comment.contains("sui_image_params"))
         return parseSwarmUI(parseJsonObject(comment));
-    if(comment.startsWith('{'))
-        return parseEasyDiffusion(parseJsonObject(comment));
+    if(comment.startsWith('{')) {
+        // Easy Diffusion writes only JSON. Otherwise the prompt is a MOSS-Image layout in JSON, followed by
+        // the A1111 settings (comfyui-image-saver) or alone
+        const QJsonObject object = parseJsonObject(comment);
+        if(object.contains("prompt") || object.contains("Prompt"))
+            return parseEasyDiffusion(object);
+    }
     PromptInfo info = parseA1111(comment);
     if(comfy)
         info.Tool = "ComfyUI";

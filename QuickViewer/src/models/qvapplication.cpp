@@ -175,8 +175,9 @@ void QVApplication::registDefaultKeyMap()
     m_keyActions.addDefaultKey("actionRotate", QKeySequence("R"));
     m_keyActions.addDefaultKey("actionRecyclePage", QKeySequence("Del, Q"));
     m_keyActions.addDefaultKey("actionDeletePage", QKeySequence("Shift+Del"));
-    m_keyActions.addDefaultKey("actionCopyPage", QKeySequence("Ctrl+C"));
-    m_keyActions.addDefaultKey("actionCopyFile", QKeySequence("Ctrl+Shift+C"));
+    // Ctrl+C copies the file (paste it in Explorer), Ctrl+Shift+C its path; copying the image has no key
+    m_keyActions.addDefaultKey("actionCopyFile", QKeySequence("Ctrl+C"));
+    m_keyActions.addDefaultKey("actionCopyPath", QKeySequence("Ctrl+Shift+C"));
     m_keyActions.addDefaultKey("actionCopyToFolder", QKeySequence("E"));
     m_keyActions.addDefaultKey("actionSetCopyFolder", QKeySequence("Shift+E"));
     m_keyActions.addDefaultKey("actionMaximizeOrNormal", QKeySequence("Return, Num+Enter"));
@@ -294,6 +295,7 @@ void QVApplication::registActions(Ui::MainWindow *ui)
     m_keyActions.registAction("actionOpenExif", ui->actionOpenExif, groupName);
     m_keyActions.registAction("actionCopyPage", ui->actionCopyPage, groupName);
     m_keyActions.registAction("actionCopyFile", ui->actionCopyFile, groupName);
+    m_keyActions.registAction("actionCopyPath", ui->actionCopyPath, groupName);
     m_keyActions.registAction("actionCopyToFolder", ui->actionCopyToFolder, groupName);
     m_keyActions.registAction("actionSetCopyFolder", ui->actionSetCopyFolder, groupName);
     m_keyActions.registAction("actionRecyclePage", ui->actionRecyclePage, groupName);
@@ -387,7 +389,7 @@ QString QVApplication::getDefaultPictureFolderPath()
 }
 
 // Revision of the settings file. Files without it were saved with the original defaults of QuickViewer
-#define QV_SETTINGS_REVISION 7
+#define QV_SETTINGS_REVISION 8
 
 void QVApplication::migrateSettings()
 {
@@ -471,6 +473,11 @@ void QVApplication::migrateSettings()
     if(revision < 7) {
         // the file name and page number are shown in fullscreen again, as in the user's original settings
         migrateValue("View/ShowFullscreenSignage", {"false"}, "true");
+    }
+    if(revision < 8) {
+        // Ctrl+C copies the file instead of the image, Ctrl+Shift+C the path (Copy Path is new: its key is the default)
+        migrateKey("actionCopyPage", "Ctrl+C", "");
+        migrateKey("actionCopyFile", "Ctrl+Shift+C", "Ctrl+C");
     }
 
     m_settings->setValue("Others/SettingsRevision", QV_SETTINGS_REVISION);

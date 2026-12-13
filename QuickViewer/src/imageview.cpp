@@ -1269,11 +1269,20 @@ void ImageView::on_copyPage_triggered()
 
 void ImageView::on_copyFile_triggered()
 {
-    QClipboard* clipboard = qApp->clipboard();
+    // pasted in Explorer as the file (Qt gives Windows the URL as a file drop)
+    const QString path = m_pageManager->currentPagePath();
+    if(path.isEmpty())
+        return;
     QMimeData* mimeData = new QMimeData();
-    QString path = QString("file:///%1").arg(m_pageManager->currentPagePath());
-    mimeData->setData("text/uri-list", path.toUtf8());
-    clipboard->setMimeData(mimeData);
+    mimeData->setUrls({QUrl::fromLocalFile(QDir::fromNativeSeparators(path))});
+    qApp->clipboard()->setMimeData(mimeData);
+}
+
+void ImageView::on_copyPath_triggered()
+{
+    const QString path = m_pageManager->currentPagePath();
+    if(!path.isEmpty())
+        qApp->clipboard()->setText(path);
 }
 
 void ImageView::onBrightness_valueChanged(ImageRetouch params)

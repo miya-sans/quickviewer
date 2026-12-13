@@ -73,7 +73,7 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
    - It is off until O is pressed. Position is an alignment (left/center/right, top/bottom) and an offset (`[CaptionOverlay]` in the ini); double-clicking the header puts it back at the bottom left, and dropping it within 24 px of the center snaps it to the center.
 8. **Prompt overlay** (P, View › Show Prompt), like [SD Prompt Reader](https://github.com/receyuki/stable-diffusion-prompt-reader). The user chose style A of the mockups (a panel with everything visible).
    - `models/promptreader.*` reads A1111/Forge/Forge Neo, ComfyUI, NovelAI (text chunks and the gzip data in the alpha channel), InvokeAI, Easy Diffusion, Fooocus, StableSwarmUI and Draw Things from PNG (tEXt/zTXt/iTXt/eXIf), JPEG and WebP (EXIF UserComment). It has its own small inflate because `qUncompress()` can't read gzip.
-   - ComfyUI savers that write EXIF (comfyui-image-saver's WebP/JPEG) put A1111 parameters ending in `Version: ComfyUI` in UserComment and `prompt:{graph}` in the Model tag: both make the tool ComfyUI, and the graph is read when there is no UserComment.
+   - ComfyUI savers that write EXIF (comfyui-image-saver's WebP/JPEG) put A1111 parameters ending in `Version: ComfyUI` in UserComment and `prompt:{graph}` in the Model tag: both make the tool ComfyUI, and the graph is read when there is no UserComment. A UserComment that starts with `{` is Easy Diffusion only when it is a JSON object with `prompt`; a MOSS-Image layout JSON followed by A1111 settings (the user's `moss_image_sft` WebPs) is read as A1111 parameters, and its layout is then parsed like any other prompt.
    - It runs in `futureLoadImageFromFileVolumeImpl` (worker threads) on the bytes already loaded, and fills `ImageContent::Prompt`. Its regular expressions are `thread_local`.
    - ComfyUI is read by following the graph back from the sampler nearest to SaveImage. It handles KSampler and SamplerCustomAdvanced (noise, guider, sampler, sigmas), SDXL Clip G/L, Flux guidance, ConditioningZeroOut, and the shift of ModelSampling* nodes.
    - `widgets/promptoverlay.*`: header (tool, close; the user asked to remove its copy-all button, the sections keep theirs), Prompt, Negative prompt, a grid (Model, Sampler, Schedule type, Steps, CFG, Shift, Seed, Size; a click copies a value) and "All settings". Weights and LoRA tags are tinted blue (the user asked to keep that one color), brackets are dimmed, and escaped `\(` `\)` are plain text.
@@ -104,21 +104,22 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
 16. **Delete.**
    - Del and Q delete without asking.
    - A toast notification shows the deleted path (`widgets/toastnotification.*`).
-17. **Copy to Folder.**
+17. **Copy keys.** Ctrl+C copies the file (`actionCopyFile`, `QMimeData::setUrls`, which Explorer pastes as the file), Ctrl+Shift+C copies its path as text (`actionCopyPath`, new). Copy Image (`actionCopyPage`) has no key. All three are in the right-click menu under Edit the image. Settings revision 8 migrates the old defaults.
+18. **Copy to Folder.**
    - E copies the image to a folder and Shift+E chooses that folder. With no folder set, the dialog asks first.
    - The dialog (`widgets/copyfolderdialog.*`) is an editable dropdown: paste a path, pick a recent copy folder or a folder from the viewing history, or use Browse.
    - The folder is saved immediately, and the toast has an "Open folder" button.
-18. **Flat theme.**
+19. **Flat theme.**
    - `themes/Flat.qss` is the default theme. Any theme other than "Default" forces the Fusion style; native Windows styles ignore the compact padding.
    - The icons are monochrome SVGs in `icons/flat/` and `themes/flat/`, colored at runtime by `QVApplication::flatIcon()` from the `icon-color:` comment in the qss.
-19. **Startup.** The folder panel is off at startup. A saved "Stay on top" is applied at startup.
-20. **Stability and performance.**
+20. **Startup.** The folder panel is off at startup. A saved "Stay on top" is applied at startup.
+21. **Stability and performance.**
     - Deleting the last image no longer crashes (`PageManager::reloadVolume`, null guards).
     - The folder is watched with `QFileSystemWatcher`, so added and removed images appear live (see "Fast page turns while images arrive").
     - Prefetch is limited by memory (about 800MB on 64-bit).
     - Large images are decoded at a reduced size, and a failed decode is retried once.
     - The allocation limit is 4096MB on 64-bit.
-21. **Windows build fixes.**
+22. **Windows build fixes.**
     - `CONFIG += no_batch` in `QuickViewer.pro`. Without it NMake batch rules compiled the wrong `main.cpp`, and `QuickViewer.exe` opened the file-association dialog.
     - The `SHFileOperation` buffer fix is in `mainwindowforwindows.cpp`.
 
@@ -136,6 +137,8 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
     | Fitting (toggle) | M, F12, Num+* |
     | FitToWindow (zoom to fit) | F |
     | RecyclePage | Del, Q |
+    | CopyFile | Ctrl+C |
+    | CopyPath | Ctrl+Shift+C |
     | CopyToFolder | E |
     | SetCopyFolder | Shift+E |
     | ExitApplicationOrFullscreen | Esc |
@@ -145,13 +148,13 @@ This is a personal fork of QuickViewer (Qt 6, C++, qmake) maintained for one Win
   - **Mouse** (`addDefaultKey` in `registDefaultMouseMap`): the wheel zooms, back/forward buttons turn pages, the middle button toggles fullscreen.
   - **Other defaults**: black background with no checkered pattern, no delete confirmation, theme "Flat", no folder panel at startup (`ShowOptionViewOnStartup`), the prompt overlay on (`PromptOverlay/Visible`), the caption editor off (`CaptionOverlay/Visible`) with MOSS-Image JSON captions edited in their texts (`CaptionOverlay/MossFields`), and the fullscreen text on (`View/ShowFullscreenSignage`).
   - New actions with a default key need no migration: keys missing from `[KeyConfig]` use the default.
-- **Migration.** `QVApplication::migrateSettings()` upgrades existing ini files using `Others/SettingsRevision` (`QV_SETTINGS_REVISION`, currently 7).
+- **Migration.** `QVApplication::migrateSettings()` upgrades existing ini files using `Others/SettingsRevision` (`QV_SETTINGS_REVISION`, currently 8).
   - When you change a default, add a new `revision < N` block and bump the revision.
   - Only change values that still equal the *old* default, so the user's own choices are kept.
 
 ## Gotchas
 
-- **Line endings.** Many sources use CRLF. Edit them with a script that keeps `\r\n` (for example Python with `newline=''`), or the diff becomes the whole file.
+- **Line endings.** Many sources use CRLF, and some mix CRLF and LF line by line (`mainwindow.ui`, `imageview.h`; Git Bash's `grep`/`cat -A` don't show the `\r`): match each edited spot's own ending. Edit them with a script that keeps `\r\n` (for example Python with `newline=''`), or the diff becomes the whole file.
 - **Custom title bar (if it is ever tried again, see e459089 and b0c052e).**
   - Do not use `Qt::FramelessWindowHint`. Qt then maximizes with `MoveWindow` instead of a real maximize.
   - A caption-less maximized window that covers the whole monitor is reported by Qt as fullscreen (`isFullScreen_sys`).
