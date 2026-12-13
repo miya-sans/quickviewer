@@ -27,6 +27,8 @@ PageManager::PageManager(QObject* parent)
     m_watchTimer.setInterval(WATCH_RELOAD_DELAY);
     connect(&m_watcher, SIGNAL(directoryChanged(QString)), this, SLOT(onWatcher_directoryChanged(QString)));
     connect(&m_watchTimer, SIGNAL(timeout()), this, SLOT(onWatchTimer_timeout()));
+    // the progress follows every page change (page turns, the slider, first/last page, opening a volume)
+    connect(this, &PageManager::pageChanged, this, &PageManager::bookProgress);
 }
 
 bool PageManager::loadVolume(QString path, bool coverOnly)
@@ -52,8 +54,9 @@ bool PageManager::loadVolume(QString path, bool coverOnly)
     }
     m_currentPage = 0;
     emit volumeChanged(m_fileVolume->volumePath());
-    // if volume is folder and the path incluces filename, pageCount() != 0
-    selectPage(coverOnly ? 0 : m_fileVolume->pageCount());
+    // the page of the path ("archive::page"), or where the volume was left (progress.ini),
+    // also for the next and previous volumes
+    selectPage(m_fileVolume->pageCount());
     updateWatcher();
     return true;
 }
@@ -610,7 +613,6 @@ bool PageManager::nextPage()
 
 
     reloadCurrentPage();
-    bookProgress();
     emit pageChanged();
     return true;
 }
@@ -634,8 +636,6 @@ bool PageManager::prevPage()
     }
     if(m_currentPage < 0)
         m_currentPage = 0;
-
-    bookProgress();
 
     selectPage(m_currentPage, VolumeManager::NormalBackward);
     return true;
@@ -766,7 +766,7 @@ QSize PageManager::viewportSize()
 
 void PageManager::bookProgress()
 {
-    if(m_fileVolume == nullptr) return;
+    if(m_fileVolume == nullptr || m_pages.isEmpty() || m_fileVolume->size() <= 0) return;
     QString path = QDir::fromNativeSeparators(m_fileVolume->volumePath());
     BookProgress book = {
         QFileInfo(m_fileVolume->volumePath()).fileName(),

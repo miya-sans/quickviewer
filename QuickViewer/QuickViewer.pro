@@ -132,6 +132,7 @@ SOURCES += \
     src/widgets/captionoverlay.cpp \
     src/models/captionfile.cpp \
     src/models/promptreader.cpp \
+    src/models/mosslayout.cpp \
     src/qlanguageselector/qlanguageselector.cpp \
     src/qnamedpipe/qnamedpipe.cpp \
     src/qfullscreenframe/qinnerframe.cpp \
@@ -182,6 +183,7 @@ HEADERS  += \
     src/widgets/captionoverlay.h \
     src/models/captionfile.h \
     src/models/promptreader.h \
+    src/models/mosslayout.h \
     src/qlanguageselector/qlanguageselector.h \
     src/qnamedpipe/qnamedpipe.h \
     src/qfullscreenframe/qinnerframe.h \

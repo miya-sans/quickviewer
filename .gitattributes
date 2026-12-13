@@ -1,3 +1,4 @@
 .gitattributes
 Qt7z/* linguist-vendored
 doc/* linguist-vendored
+*.bat text eol=crlf

@@ -122,12 +122,27 @@ MainWindow::MainWindow(QWidget *parent)
     // 'Copy to Folder' shows where the image was copied with this notification
     m_toast = new ToastNotification(ui->graphicsView);
 
+    // The first text in a script that the font lacks (e.g. Japanese in a caption) makes Qt look for a fallback font,
+    // which took about half a second on Windows and stopped the pages while a key was held. Looked up once in the
+    // background at the start, the fallback fonts are then ready for the overlays
+    QThreadPool::globalInstance()->start([font = font()] {
+        QTextDocument document;
+        document.setDefaultFont(font);
+        document.setPlainText(QString::fromUtf8("\u3042\u30a2\u6f22\u5b57 \u6c49\u8bed \ud55c\uad6d\uc5b4 \u2605\u266a\u2192\u2460 \U0001f600"));
+        document.setTextWidth(400);
+        document.size();
+    });
+
     // The prompt of images made with Stable Diffusion is shown at the bottom right (P)
     m_promptOverlay = new PromptOverlay(ui->graphicsView);
     connect(m_promptOverlay, &PromptOverlay::notify, this, [this](const QString& message) {
         m_toast->showMessage(message, QString(), QString(), false);
     });
     connect(m_promptOverlay, &PromptOverlay::hideRequested, ui->actionShowPrompt, &QAction::trigger);
+    // the boxes of a MOSS-Image layout are drawn on the image
+    connect(m_promptOverlay, &PromptOverlay::layoutBoxesChanged, this, [this](const QString& path, const MossLayout& layout, int item) {
+        ui->graphicsView->setLayoutBoxes(0, path, layout, item);
+    });
     ui->actionShowPrompt->setChecked(qApp->ShowPromptOverlay());
     connect(ui->actionShowPrompt, &QAction::triggered, this, &MainWindow::onActionShowPrompt_triggered);
 
@@ -137,6 +152,9 @@ MainWindow::MainWindow(QWidget *parent)
         m_toast->showMessage(message, QString(), QString(), false);
     });
     connect(m_captionOverlay, &CaptionOverlay::hideRequested, ui->actionShowCaption, &QAction::trigger);
+    connect(m_captionOverlay, &CaptionOverlay::layoutBoxesChanged, this, [this](const QString& path, const MossLayout& layout, int item) {
+        ui->graphicsView->setLayoutBoxes(1, path, layout, item);
+    });
     ui->actionShowCaption->setChecked(qApp->ShowCaptionOverlay());
     connect(ui->actionShowCaption, &QAction::triggered, this, &MainWindow::onActionShowCaption_triggered);
     connect(ui->actionCopyToFolder, SIGNAL(triggered()), this, SLOT(onActionCopyToFolder_triggered()));
@@ -1099,13 +1117,17 @@ void MainWindow::onPageManager_pageChanged()
 
     // the prompt of the first image that has one (in dual view)
     PromptInfo prompt;
+    QString promptPath;
+    QSize promptImageSize;
     for(const ImageContent& ic : m_pageManager.currentPageContent()) {
         if(ic.Prompt.isValid()) {
             prompt = ic.Prompt;
+            promptPath = ic.Path;
+            promptImageSize = ic.BaseSize;
             break;
         }
     }
-    m_promptOverlay->setPrompt(prompt);
+    m_promptOverlay->setPrompt(prompt, promptPath, promptImageSize);
 
     // the caption of the first image (in dual view), only for images in folders
     m_captionOverlay->setImage(m_pageManager.isFolder() && m_pageManager.currentPageCount() > 0
