@@ -42,6 +42,7 @@ if not exist "%SRC%\QuickViewer.exe" (
     exit /b 1
 )
 fc /b "%SRC%\QuickViewer.exe" "%DEST%\QuickViewer.exe" >nul 2>&1
+if not errorlevel 1 fc /b "%SRC%\imageformats\qavif6.dll" "%DEST%\imageformats\qavif6.dll" >nul 2>&1
 if not errorlevel 1 (
     echo This build is already installed in "%DEST%".
     %PAUSE%

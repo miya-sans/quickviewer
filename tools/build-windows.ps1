@@ -2,7 +2,8 @@
 # (tools\package-windows.ps1) into build\package\QuickViewer. install-quickviewer.bat runs it before installing.
 #   -Force  builds and packages even when nothing changed
 # It finds what it needs, and installs what is missing:
-#   - Visual Studio 2022 or its Build Tools with C++ (found with vswhere; not installed by this script)
+#   - Visual Studio 2022 or its Build Tools with C++, CMake and Ninja (found with vswhere)
+#   - Python 3 for Meson (tools\build-avif.ps1 downloads Meson, NASM and the AVIF plugin sources)
 #   - Qt 6.8.3 for MSVC 2022 in C:\Qt (or $env:QV_QT_DIR), installed with aqtinstall (Python) when missing
 #   - jom in C:\Qt\jom, downloaded when missing (nmake works too, but builds on one core)
 param([switch]$Force)
@@ -41,7 +42,8 @@ Push-Location $root
 try {
     $state = Get-SourceState
     $commit = git -C $root log -1 --format="%h %s" 2>$null
-    if (-not $Force -and (Test-Path "$package\QuickViewer.exe") -and (Test-Path $stateFile) `
+    if (-not $Force -and (Test-Path "$package\QuickViewer.exe") `
+            -and (Test-Path "$package\imageformats\qavif6.dll") -and (Test-Path $stateFile) `
             -and ((Get-Content $stateFile -Raw).Trim() -eq $state)) {
         Write-Host "The package is up to date: $commit"
         exit 0

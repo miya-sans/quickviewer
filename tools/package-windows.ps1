@@ -29,6 +29,8 @@ windeployqt --release --no-compiler-runtime --no-translations --no-opengl-sw `
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
 $ErrorActionPreference = "Stop"
 
+& "$PSScriptRoot\build-avif.ps1" -Build $Build -Dist $dist
+
 # The Visual C++ runtime DLLs next to the exe
 $crt = Get-ChildItem "$env:VCToolsRedistDir\x64" -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
 if (-not $crt) { throw "No Visual C++ runtime in '$env:VCToolsRedistDir' (run vcvars64.bat first)" }
