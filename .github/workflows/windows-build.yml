@@ -7,7 +7,8 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # Match local MSVC 2022. Newer MSVC rejects the dav1d stdatomic.h compatibility shim.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
         with:
