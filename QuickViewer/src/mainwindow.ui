@@ -400,6 +400,7 @@
      </property>
      <addaction name="actionCopyPage"/>
      <addaction name="actionCopyFile"/>
+     <addaction name="actionCopyPath"/>
      <addaction name="actionCopyToFolder"/>
      <addaction name="actionSetCopyFolder"/>
      <addaction name="actionRecyclePage"/>
@@ -854,6 +855,11 @@
   <action name="actionCopyFile">
    <property name="text">
     <string extracomment="Menu to copy currently displayed image file on Explorer">Copy File to clipboard</string>
+   </property>
+  </action>
+  <action name="actionCopyPath">
+   <property name="text">
+    <string extracomment="Menu to copy the path of the currently displayed image file to the clipboard as text">Copy &amp;Path to clipboard</string>
    </property>
   </action>
   <action name="actionCopyToFolder">
@@ -1417,6 +1423,7 @@
     <slot>on_fastForwardPage_triggered()</slot>
     <slot>on_fastBackwardPage_triggered()</slot>
     <slot>on_copyFile_triggered()</slot>
+    <slot>on_copyPath_triggered()</slot>
     <slot>on_rotatePage_triggered()</slot>
     <slot>on_showSubfolders_triggered(bool)</slot>
     <slot>on_dontEnlargeSmallImagesOnFitting(bool)</slot>
@@ -2084,6 +2091,22 @@
     <hint type="destinationlabel">
      <x>350</x>
      <y>294</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>actionCopyPath</sender>
+   <signal>triggered()</signal>
+   <receiver>graphicsView</receiver>
+   <slot>on_copyPath_triggered()</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>-1</x>
+     <y>-1</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>350</x>
+     <y>287</y>
     </hint>
    </hints>
   </connection>

@@ -37,10 +37,10 @@ CaptionFile::CaptionFile()
     m_candidates << CaptionCandidate();
 }
 
-QString CaptionFile::captionPath(const QString &imagePath)
+QString CaptionFile::captionPath(const QString &imagePath, const QString &suffix)
 {
     QFileInfo info(imagePath);
-    return info.dir().filePath(info.completeBaseName() + ".txt");
+    return info.dir().filePath(info.completeBaseName() + '.' + suffix);
 }
 
 QList<CaptionCandidate> CaptionFile::parse(const QString &text)
@@ -83,10 +83,11 @@ QString CaptionFile::serialize(const QList<CaptionCandidate> &candidates)
     return parts.join('\n');
 }
 
-void CaptionFile::load(const QString &imagePath)
+void CaptionFile::load(const QString &imagePath, const QString &suffix)
 {
     m_imagePath = imagePath;
-    m_path = captionPath(imagePath);
+    m_suffix = suffix;
+    m_path = captionPath(imagePath, suffix);
     m_exists = false;
     m_crlf = false;
     m_finalNewline = false;

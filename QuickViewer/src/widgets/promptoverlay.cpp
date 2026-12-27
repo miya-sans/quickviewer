@@ -15,6 +15,7 @@
 // the lines of each text when the overlay fits the text
 #define PROMPT_LINES 6
 #define NEGATIVE_LINES 4
+#define LAYOUT_LINES 8
 #define SETTINGS_LINES 4
 
 static const QColor TEXT_COLOR(0xdd, 0xdd, 0xdd);
@@ -67,6 +68,7 @@ public:
         setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         document()->setDocumentMargin(0);
         viewport()->setCursor(Qt::IBeamCursor);
+        connect(document(), &QTextDocument::contentsChanged, this, [this] { m_measuredWidth = -1; });
     }
     struct Heights {
         int line;
@@ -80,6 +82,9 @@ public:
      */
     Heights contentHeights(int width, int lines) const
     {
+        // measured again only when the text, the font or the width changed (the overlay is laid out several times per image)
+        if(width == m_measuredWidth && lines == m_measuredLines)
+            return m_measured;
         QScopedPointer<QTextDocument> doc(document()->clone());
         doc->setDefaultFont(font());
         doc->setDefaultTextOption(document()->defaultTextOption());
@@ -100,6 +105,9 @@ public:
                     heights.lines = bottom;
             }
         }
+        m_measuredWidth = width;
+        m_measuredLines = lines;
+        m_measured = heights;
         return heights;
     }
 
@@ -123,6 +131,17 @@ protected:
         menu.exec(event->globalPos());
         event->accept();
     }
+    void changeEvent(QEvent* event) override
+    {
+        if(event->type() == QEvent::FontChange)
+            m_measuredWidth = -1;
+        QTextEdit::changeEvent(event);
+    }
+
+private:
+    mutable int m_measuredWidth = -1;
+    mutable int m_measuredLines = 0;
+    mutable Heights m_measured = {0, 0, 0};
 };
 
 /**
@@ -264,6 +283,10 @@ PromptOverlay::PromptOverlay(QAbstractScrollArea *view)
     : QFrame(view)
     , m_view(view)
     , m_enabled(qApp->ShowPromptOverlay())
+    , m_hoveredItem(-2)
+    , m_boxesShown(false)
+    , m_layoutBox(nullptr)
+    , m_layoutText(nullptr)
     , m_customSize(qApp->PromptOverlaySize())
     , m_corner(Qt::Corner(qApp->PromptOverlayCorner()))
     , m_offset(qApp->PromptOverlayOffset())
@@ -304,6 +327,21 @@ PromptOverlay::PromptOverlay(QAbstractScrollArea *view)
     m_positiveBox = createSection(positiveTitle, tr("Copy the prompt"), [this] {
         copyText(m_prompt.Positive, tr("Copied the prompt"));
     }, m_positiveText);
+
+    // the items of a MOSS-Image layout. The boxes of the items are drawn on the image under the mouse
+    QLabel* layoutTitle = new QLabel(tr("Layout"));
+    layoutTitle->setObjectName("promptLabel");
+    layoutTitle->setFont(smallFont);
+    m_layoutBox = createSection(layoutTitle, tr("Copy the layout as a draft for the MOSS layout editor"), [this] {
+        const QString draft = m_prompt.Layout.toDraft(m_imageSize);
+        if(draft.isEmpty())
+            emit notify(tr("The layout has no boxes in pixels"));
+        else
+            copyText(draft, tr("Copied the layout as a draft"));
+    }, m_layoutText);
+    m_layoutText->viewport()->setMouseTracking(true);
+    m_layoutText->viewport()->installEventFilter(this);
+    m_layoutBox->hide();
 
     QLabel* negativeTitle = new QLabel(tr("Negative prompt"));
     negativeTitle->setObjectName("promptLabel");
@@ -351,6 +389,7 @@ PromptOverlay::PromptOverlay(QAbstractScrollArea *view)
     layout->setSpacing(0);
     layout->addWidget(m_header);
     layout->addWidget(m_positiveBox);
+    layout->addWidget(m_layoutBox);
     layout->addWidget(m_negativeBox);
     // the settings stay at the bottom when the overlay is taller than the text
     layout->addStretch(1);
@@ -365,14 +404,21 @@ PromptOverlay::PromptOverlay(QAbstractScrollArea *view)
     hide();
 }
 
-void PromptOverlay::setPrompt(const PromptInfo &prompt)
+void PromptOverlay::setPrompt(const PromptInfo &prompt, const QString &imagePath, const QSize &imageSize)
 {
     // the same data (e.g. the next image of a batch) keeps the scroll positions
     const bool same = prompt.isValid() && prompt.Tool == m_prompt.Tool && prompt.toA1111Text() == m_prompt.toA1111Text();
     m_prompt = prompt;
+    m_imagePath = imagePath;
+    m_imageSize = imageSize;
     if(prompt.isValid() && !same) {
-        m_toolLabel->setText(prompt.Tool);
-        fillPrompt(m_positiveText, prompt.Positive, prompt.PositiveParts, TEXT_COLOR);
+        const bool layout = prompt.Layout.isValid();
+        m_toolLabel->setText(layout ? QString("%1 %2 %3").arg(prompt.Tool, QString(QChar(0x00b7)), tr("MOSS layout")) : prompt.Tool);
+        if(layout)
+            fillLayout();
+        else
+            fillPrompt(m_positiveText, prompt.Positive, prompt.PositiveParts, TEXT_COLOR);
+        m_layoutBox->setVisible(layout && !prompt.Layout.items.isEmpty());
         fillPrompt(m_negativeText, prompt.Negative, prompt.NegativeParts, DIM_COLOR);
         m_positiveBox->setVisible(!prompt.Positive.isEmpty());
         m_negativeBox->setVisible(!prompt.Negative.isEmpty());
@@ -384,8 +430,12 @@ void PromptOverlay::setPrompt(const PromptInfo &prompt)
         m_settingsText->moveCursor(QTextCursor::Start);
         m_settingsBox->setVisible(!prompt.SettingText.isEmpty());
         rebuildParameters();
+        // the items under the mouse are not known before it moves
+        if(m_hoveredItem >= 0)
+            m_hoveredItem = -1;
     }
     updateVisibility();
+    updateLayoutBoxes();
 }
 
 void PromptOverlay::setOverlayEnabled(bool enabled)
@@ -402,6 +452,16 @@ bool PromptOverlay::eventFilter(QObject *obj, QEvent *event)
             QMetaObject::invokeMethod(this, [this] { relayout(); }, Qt::QueuedConnection);
         return false;
     }
+    // the boxes of the layout are drawn while the mouse is over its items
+    if(m_layoutText && obj == m_layoutText->viewport()) {
+        if(event->type() == QEvent::MouseMove)
+            setHoveredItem(layoutItemAt(static_cast<QMouseEvent*>(event)->position().toPoint()));
+        else if(event->type() == QEvent::Leave)
+            setHoveredItem(-1);
+        return false;
+    }
+    if(m_layoutBox && obj == m_layoutBox && (event->type() == QEvent::Enter || event->type() == QEvent::Leave))
+        setHoveredItem(event->type() == QEvent::Enter ? -1 : -2);
     // the copy button of a section is shown under the mouse
     if(event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
         QWidget* button = qobject_cast<QWidget*>(obj->property("promptCopyButton").value<QObject*>());
@@ -574,6 +634,116 @@ void PromptOverlay::fillPrompt(QTextEdit *edit, const QString &text, const Promp
     edit->moveCursor(QTextCursor::Start);
 }
 
+void PromptOverlay::fillLayout()
+{
+    const MossLayout& layout = m_prompt.Layout;
+    QTextCharFormat labelFormat;
+    labelFormat.setForeground(LABEL_COLOR);
+
+    // the prompt: the natural language given with the JSON, the meta tags and the caption of the summary
+    m_positiveText->clear();
+    QTextCursor cursor(m_positiveText->document());
+    bool first = true;
+    auto nextBlock = [&] {
+        if(!first)
+            cursor.insertBlock();
+        first = false;
+    };
+    if(!layout.prefix.isEmpty()) {
+        nextBlock();
+        appendPrompt(cursor, layout.prefix, TEXT_COLOR);
+    }
+    QStringList meta = layout.meta;
+    if(!layout.canvas.isEmpty() && layout.canvas != "single")
+        meta << layout.canvas;
+    if(!meta.isEmpty()) {
+        nextBlock();
+        cursor.insertText(meta.join(", "), labelFormat);
+    }
+    if(!layout.palette.isEmpty()) {
+        nextBlock();
+        cursor.insertText(tr("Palette: %1").arg(layout.palette.join(", ")), labelFormat);
+    }
+    if(!layout.caption.isEmpty()) {
+        nextBlock();
+        appendPrompt(cursor, layout.caption, TEXT_COLOR);
+    }
+    if(!layout.suffix.isEmpty()) {
+        nextBlock();
+        appendPrompt(cursor, layout.suffix, TEXT_COLOR);
+    }
+    m_positiveText->moveCursor(QTextCursor::Start);
+
+    // a paragraph for each item, which knows its item (user state)
+    m_layoutText->clear();
+    m_layoutText->setExtraSelections({});
+    cursor = QTextCursor(m_layoutText->document());
+    auto oneParagraph = [](QString text) { return text.replace('\n', QChar::LineSeparator); };
+    QTextCharFormat textFormat;
+    textFormat.setForeground(TEXT_COLOR);
+    for(int i = 0; i < layout.items.size(); i++) {
+        const MossItem& item = layout.items[i];
+        if(i > 0) {
+            QTextBlockFormat format;
+            format.setTopMargin(3);
+            cursor.insertBlock(format);
+        }
+        cursor.insertText(item.label.isEmpty() ? QString("%1  ").arg(i + 1) : QString("%1 %2  ").arg(i + 1).arg(item.label),
+                          labelFormat);
+        if(!item.text.isEmpty())
+            cursor.insertText(QString("%1%2%3  ").arg(QString(QChar(0x201c)), oneParagraph(item.text), QString(QChar(0x201d))), textFormat);
+        appendPrompt(cursor, oneParagraph(item.caption), TEXT_COLOR);
+        const QStringList extras = item.tags + item.palette;
+        if(!extras.isEmpty())
+            cursor.insertText("  " + extras.join(", "), labelFormat);
+        cursor.block().setUserState(i);
+    }
+    m_layoutText->moveCursor(QTextCursor::Start);
+}
+
+int PromptOverlay::layoutItemAt(const QPoint &pos) const
+{
+    const qreal y = pos.y() + m_layoutText->verticalScrollBar()->value();
+    QTextDocument* document = m_layoutText->document();
+    for(QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        const QRectF rect = document->documentLayout()->blockBoundingRect(block);
+        if(block.userState() >= 0 && rect.top() <= y && y < rect.bottom())
+            return block.userState();
+    }
+    return -1;
+}
+
+void PromptOverlay::setHoveredItem(int item)
+{
+    if(item == m_hoveredItem)
+        return;
+    m_hoveredItem = item;
+    // the item is lighter in the overlay too
+    QList<QTextEdit::ExtraSelection> selections;
+    for(QTextBlock block = m_layoutText->document()->begin(); item >= 0 && block.isValid(); block = block.next()) {
+        if(block.userState() != item)
+            continue;
+        QTextEdit::ExtraSelection selection;
+        selection.cursor = QTextCursor(block);
+        selection.cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        selection.format.setBackground(QColor(255, 255, 255, 28));
+        selection.format.setProperty(QTextFormat::FullWidthSelection, true);
+        selections << selection;
+        break;
+    }
+    m_layoutText->setExtraSelections(selections);
+    updateLayoutBoxes();
+}
+
+void PromptOverlay::updateLayoutBoxes()
+{
+    const bool shown = m_hoveredItem >= -1 && isVisible() && !m_layoutBox->isHidden() && m_prompt.Layout.isValid();
+    if(!shown && !m_boxesShown)
+        return;
+    m_boxesShown = shown;
+    emit layoutBoxesChanged(m_imagePath, shown ? m_prompt.Layout : MossLayout(), shown ? m_hoveredItem : -1);
+}
+
 void PromptOverlay::rebuildParameters()
 {
     // the labels are reused: creating them for every image was slow when the images are turned fast
@@ -641,6 +811,8 @@ void PromptOverlay::updateVisibility()
         raise();
     } else {
         hide();
+        // hidden widgets get no Leave
+        m_hoveredItem = -2;
     }
 }
 
@@ -682,6 +854,7 @@ void PromptOverlay::relayout()
         texts << Text{text, heights.line, heights.lines, qMax(heights.line, heights.all), 0};
     };
     addText(m_positiveBox, m_positiveText, PROMPT_LINES);
+    addText(m_layoutBox, m_layoutText, LAYOUT_LINES);
     addText(m_negativeBox, m_negativeText, NEGATIVE_LINES);
     addText(m_settingsBox, m_settingsText, SETTINGS_LINES);
 

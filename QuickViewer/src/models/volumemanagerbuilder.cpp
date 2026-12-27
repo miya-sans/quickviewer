@@ -97,10 +97,11 @@ VolumeManager *VolumeManagerBuilder::build(bool onlyCover)
     }
     VolumeManager::CacheMode mode = onlyCover ? VolumeManager::CoverOnly : VolumeManager::Normal;
     m_volumeManager->setCacheMode(mode);
-    if(Filenames.isEmpty()) {
-        checkBookProgress();
-    } else if(subfilename.length() > 0) {
+    // the page of the path ("archive::page"), otherwise where the volume was left
+    if(subfilename.length() > 0) {
         m_volumeManager->findImageByName(subfilename);
+    } else if(Filenames.isEmpty()) {
+        checkBookProgress();
     }
     m_volumeManager->on_ready();
     return m_volumeManager;
@@ -153,13 +154,16 @@ ImageContent VolumeManagerBuilder::thumbnail()
 
 void VolumeManagerBuilder::checkBookProgress()
 {
-    // change page by progress.ini
-    QString volumepath = QDir::fromNativeSeparators(m_volumeManager->volumePath());
+    // continue where the volume was left (progress.ini)
+    BookProgress book;
     if(qApp->OpenVolumeWithProgress()
        && !m_volumeManager->openedWithSpecifiedImageFile()
-       && qApp->bookshelfManager()->contains(volumepath)) {
-        BookProgress book = qApp->bookshelfManager()->at(volumepath);
-        m_volumeManager->findPageByIndex(book.Current);
+       && qApp->bookshelfManager()->find(m_volumeManager->volumePath(), book, true)) {
+        // the page by its name, or by its number if the volume changed. A finished volume opens at its first page
+        int idx = book.Completed || book.CurrenPage.isEmpty() ? -1 : m_volumeManager->indexOfFileName(book.CurrenPage);
+        if(idx < 0)
+            idx = book.Current;
+        m_volumeManager->findPageByIndex(idx);
     }
     m_volumeManager->moveToThread(QThread::currentThread());
 }

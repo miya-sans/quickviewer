@@ -17,7 +17,8 @@ struct CaptionCandidate
 
 /**
  * @brief The CaptionFile class
- * The caption file of an image: the ".txt" file with the same name in the same folder, as sd-scripts reads it.
+ * A caption file of an image: the ".txt" file with the same name in the same folder, as sd-scripts reads it
+ * (or another extension, e.g. ".caption" or ".json").
  * Lines starting with "---===---" separate caption candidates, and the text after "#" on them is a comment
  */
 class CaptionFile
@@ -27,9 +28,9 @@ public:
 
     CaptionFile();
     /**
-     * @brief captionPath "folder/image.png" => "folder/image.txt"
+     * @brief captionPath "folder/image.png" => "folder/image.txt" (or another suffix)
      */
-    static QString captionPath(const QString& imagePath);
+    static QString captionPath(const QString& imagePath, const QString& suffix = QStringLiteral("txt"));
     /**
      * @brief parse splits a caption into its candidates (at least one).
      * A leading empty candidate is dropped, so that the separator line at the beginning names the first one
@@ -41,9 +42,9 @@ public:
     static QString serialize(const QList<CaptionCandidate>& candidates);
 
     /**
-     * @brief load reads the caption file of an image. A missing file is an empty caption
+     * @brief load reads the caption file of an image with the suffix. A missing file is an empty caption
      */
-    void load(const QString& imagePath);
+    void load(const QString& imagePath, const QString& suffix = QStringLiteral("txt"));
     /**
      * @brief save writes the candidates with the line ends, the final line end and the BOM of the file read
      * @return false when the file could not be written
@@ -52,6 +53,7 @@ public:
 
     QString imagePath() const { return m_imagePath; }
     QString path() const { return m_path; }
+    QString suffix() const { return m_suffix; }
     bool exists() const { return m_exists; }
     const QList<CaptionCandidate>& candidates() const { return m_candidates; }
     /**
@@ -62,6 +64,7 @@ public:
 private:
     QString m_imagePath;
     QString m_path;
+    QString m_suffix;
     bool m_exists;
     QList<CaptionCandidate> m_candidates;
     QString m_savedText;

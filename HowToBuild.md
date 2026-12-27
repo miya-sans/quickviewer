@@ -7,6 +7,18 @@ With GPLv 3, if you have cloned this source code, the freedom of building it you
 If you have something you do not recognize or aware of by way of building, please send me an e-mail or open an [issue](https://github.com/kanryu/quickviewer/issues) in the project's page.
 
 
+## Windows x64 build for this fork
+
+Run `tools\build-windows.ps1` from PowerShell with Visual Studio 2022 C++ Build Tools
+(including CMake and Ninja), Git and Python 3 installed. The package is written to
+`build\package\QuickViewer`.
+
+The local and CI packages include a read-only [Qt AVIF plugin](https://github.com/novomesk/qt-avif-image-plugin)
+for `.avif` and `.avifs`. The first build downloads checksum-verified sources, Meson and NASM
+into `build\avif`. Packaging tests the plugin with still and animated files from libavif.
+For a manual qmake build, install the plugin in Qt's `imageformats` directory or copy
+it into `imageformats` next to the executable.
+
 ## 1. Setup
 
 ### Set Up Qt SDK
